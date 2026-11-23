@@ -11,38 +11,24 @@ class TorPdfService
     public function generate(TorInvitation $invitation): string
     {
         $invitation->loadMissing('flow.organisation');
-        $pdf = Pdf::loadView('tor.pdf.signed', ['invitation' => $invitation])->setPaper('a4');
-        $dompdf = $pdf->getDomPDF();
-        $dompdf->render();
-
         $organisation = $invitation->flow->organisation;
         $firstOffice = $organisation->publicAddresses()[0] ?? [];
         $address = trim((string) ($firstOffice['address'] ?? ''));
-        $logoPath = null;
+        $logoDataUri = null;
         if (filled($organisation->logo_path) && Storage::disk('public')->exists($organisation->logo_path)) {
-            // Dompdf needs a readable filesystem path. Do not depend on the
-            // public storage symlink being present on the production server.
-            $logoPath = Storage::disk('public')->path($organisation->logo_path);
+            $disk = Storage::disk('public');
+            $mimeType = $disk->mimeType($organisation->logo_path) ?: 'image/png';
+            $logoDataUri = 'data:'.$mimeType.';base64,'.base64_encode($disk->get($organisation->logo_path));
         }
 
-        $dompdf->getCanvas()->page_script(function ($pageNumber, $pageCount, $canvas, $fontMetrics) use ($organisation, $address, $logoPath): void {
-            $font = $fontMetrics->getFont('DejaVu Sans', 'normal');
-            $brandColor = [0.25, 0.3, 0.38];
+        $pdf = Pdf::loadView('tor.pdf.signed', [
+            'invitation' => $invitation,
+            'headerAddress' => $address,
+            'headerLogoDataUri' => $logoDataUri,
+        ])->setPaper('a4');
 
-            if ($logoPath && is_file($logoPath)) {
-                $canvas->image($logoPath, 45, 24, 132, 31);
-            } else {
-                $canvas->text(45, 37, $organisation->name, $font, 13, $brandColor);
-            }
-
-            $lines = array_filter(explode("\n", wordwrap($address, 48)));
-            foreach (array_values($lines) as $index => $line) {
-                $width = $fontMetrics->getTextWidth($line, $font, 8.5);
-                $canvas->text(550 - $width, 30 + ($index * 12), $line, $font, 8.5, $brandColor);
-            }
-
-            $canvas->line(45, 72, 550, 72, [0.84, 0.86, 0.89], 0.75);
-        });
+        $dompdf = $pdf->getDomPDF();
+        $dompdf->render();
 
         $contents = $dompdf->output();
         $path = 'tor-signed/'.$invitation->flow->organisation_id.'/'.$invitation->id.'-'.$invitation->verification_code.'.pdf';
