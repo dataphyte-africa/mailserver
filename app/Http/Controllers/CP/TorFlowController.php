@@ -63,7 +63,7 @@ class TorFlowController
         abort_unless(in_array((int) $data['organisation_id'], app(CpOperatorScope::class)->organisationIds($request->user()), true), 403);
         $recipients = collect(preg_split('/[\s,;]+/', $data['internal_recipients'] ?? ''))->filter()->map(fn ($email) => strtolower($email))->filter(fn ($email) => filter_var($email, FILTER_VALIDATE_EMAIL))->values()->all();
         $sections = $this->normaliseSignerSections($data['signer_fields'] ?? []);
-        $flow = TorFlow::create(['organisation_id' => $data['organisation_id'], 'title' => $data['title'], 'content_html' => $data['content_html'], 'content_bard' => null, 'internal_recipients' => $recipients, 'email_copy' => $this->emailCopy($data), 'signer_fields' => $sections, 'status' => ! empty($data['activate']) ? 'active' : 'draft', 'activated_at' => ! empty($data['activate']) ? now() : null, 'signing_opens_at' => $this->signingDate($data, 'signing_opens_at'), 'signing_deadline' => $this->signingDate($data, 'signing_deadline')]);
+        $flow = TorFlow::create(['organisation_id' => $data['organisation_id'], 'title' => $data['title'], 'content_html' => $data['content_html'], 'content_bard' => null, 'internal_recipients' => $recipients, 'email_copy' => $this->emailCopy($data), 'signer_fields' => $sections, 'invitation_columns' => $this->normaliseInvitationColumns($data['invitation_columns'] ?? []), 'status' => ! empty($data['activate']) ? 'active' : 'draft', 'activated_at' => ! empty($data['activate']) ? now() : null, 'signing_opens_at' => $this->signingDate($data, 'signing_opens_at'), 'signing_deadline' => $this->signingDate($data, 'signing_deadline'), 'collect_signer_location' => ! empty($data['collect_signer_location']), 'require_signer_location' => ! empty($data['collect_signer_location']) && ! empty($data['require_signer_location'])]);
 
         if ($request->wantsJson()) {
             return response()->json(['redirect' => cp_route('tor-flows.show', $flow)]);
@@ -85,6 +85,9 @@ class TorFlowController
                 'title' => $torFlow->title,
                 'content_html' => $torFlow->content_html,
                 'signer_fields' => $torFlow->signerSections(),
+                'invitation_columns' => $torFlow->invitation_columns ?? [],
+                'collect_signer_location' => $torFlow->collect_signer_location,
+                'require_signer_location' => $torFlow->require_signer_location,
                 'internal_recipients' => implode(', ', $torFlow->internal_recipients ?? []),
                 'invitation_email_copy' => $torFlow->email_copy['invitation'] ?? '',
                 'signer_completion_email_copy' => $torFlow->email_copy['signer_completion'] ?? '',
@@ -117,10 +120,13 @@ class TorFlowController
             'internal_recipients' => $recipients,
             'email_copy' => $this->emailCopy($data),
             'signer_fields' => $this->normaliseSignerSections($data['signer_fields'] ?? []),
+            'invitation_columns' => $this->normaliseInvitationColumns($data['invitation_columns'] ?? []),
             'status' => $activate || $reopen ? 'active' : $torFlow->status,
             'activated_at' => $activate || $reopen ? ($torFlow->activated_at ?? now()) : $torFlow->activated_at,
             'signing_opens_at' => $opensAt,
             'signing_deadline' => $deadline,
+            'collect_signer_location' => ! empty($data['collect_signer_location']),
+            'require_signer_location' => ! empty($data['collect_signer_location']) && ! empty($data['require_signer_location']),
         ]);
 
         if ($request->wantsJson()) {
@@ -155,7 +161,7 @@ class TorFlowController
         $this->allow($request, $torFlow);
         abort_unless($torFlow->canInviteSigners(), 422, 'Extend the signing close date before importing signers.');
         $data = $request->validate(['signers_csv' => ['required', 'file', 'mimes:csv,txt', 'max:5120']]);
-        $headers = $this->signerCsvHeaders($data['signers_csv']->getRealPath());
+        $headers = $this->signerCsvHeaders($data['signers_csv']->getRealPath(), $torFlow);
         $importId = (string) Str::uuid();
         $path = $data['signers_csv']->storeAs('tor-signer-imports', $importId.'.csv', 'local');
 
@@ -191,6 +197,15 @@ class TorFlowController
             'signer.position' => ['nullable', 'string', 'max:255'],
             'signer.phone_number' => ['nullable', 'string', 'max:50'],
         ]);
+        $columnRules = [];
+        foreach ($torFlow->invitation_columns ?? [] as $column) {
+            $rules = ! empty($column['required']) ? ['required', 'string', 'max:2000'] : ['nullable', 'string', 'max:2000'];
+            if (($column['type'] ?? 'text') === 'link') {
+                $rules[] = 'url';
+            }
+            $columnRules['signer.values.'.$column['handle']] = $rules;
+        }
+        $data = array_replace_recursive($data, $request->validate($columnRules));
         $signer = $data['signer'];
         $email = strtolower(trim($signer['email']));
         $invitation = TorInvitation::query()->firstOrNew(['tor_flow_id' => $torFlow->id, 'email' => $email]);
@@ -205,6 +220,7 @@ class TorFlowController
                 'state' => $this->nullableCsvValue($signer['state'] ?? null),
                 'position' => $this->nullableCsvValue($signer['position'] ?? null),
                 'phone_number' => $this->nullableCsvValue($signer['phone_number'] ?? null),
+                'invitation_values' => $this->normaliseInvitationValues($signer['values'] ?? [], $torFlow),
             ]);
         }
         $invitation->save();
@@ -309,6 +325,43 @@ class TorFlowController
             ->all();
     }
 
+    private function normaliseInvitationColumns(array $columns): array
+    {
+        $used = [];
+
+        return collect($columns)
+            ->filter(fn (array $column) => in_array($column['type'] ?? null, ['text', 'link'], true) && filled($column['label'] ?? null))
+            ->map(function (array $column) use (&$used): array {
+                $handle = filled($column['handle'] ?? null) && preg_match('/^[a-z0-9_]+$/', $column['handle'])
+                    ? $column['handle']
+                    : str($column['label'])->slug('_')->toString();
+                $handle = $handle !== '' ? $handle : 'additional_information';
+                $base = $handle;
+                $suffix = 2;
+                while (isset($used[$handle]) || in_array($handle, ['full_name', 'email'], true)) {
+                    $handle = $base.'_'.$suffix++;
+                }
+                $used[$handle] = true;
+
+                return [
+                    'handle' => $handle,
+                    'label' => trim($column['label']),
+                    'type' => $column['type'],
+                    'required' => (bool) ($column['required'] ?? false),
+                ];
+            })
+            ->values()
+            ->all();
+    }
+
+    private function normaliseInvitationValues(array $values, TorFlow $flow): array
+    {
+        return collect($flow->invitation_columns ?? [])
+            ->mapWithKeys(fn (array $column) => [$column['handle'] => $this->nullableCsvValue($values[$column['handle']] ?? null)])
+            ->filter(fn ($value) => $value !== null)
+            ->all();
+    }
+
     /** @return array<int, array{full_name: string, state: ?string, position: ?string, phone_number: ?string, email: string}> */
     private function readSignerCsv(string $path): array
     {
@@ -353,15 +406,24 @@ class TorFlowController
     }
 
     /** @return array<int, string> */
-    private function signerCsvHeaders(string $path): array
+    private function signerCsvHeaders(string $path, TorFlow $flow): array
     {
         $handle = fopen($path, 'r');
         $headers = fgetcsv($handle, 0, ',', '"', '\\');
         fclose($handle);
-        $headers = array_map(fn ($header) => str($header)->replace("\xEF\xBB\xBF", '')->lower()->replace([' ', '-'], '_')->trim()->toString(), $headers ?: []);
+        $headers = array_map(function ($header): string {
+            $header = str($header)->replace("\xEF\xBB\xBF", '')->lower()->replace([' ', '-'], '_')->trim()->toString();
 
-        if (array_diff(['full_name', 'email'], $headers) !== []) {
-            throw ValidationException::withMessages(['signers_csv' => 'CSV headers must include full_name and email. Optional headers: state, position, phone_number.']);
+            return match ($header) {
+                'name' => 'full_name',
+                'email_address', 'emailaddress' => 'email',
+                default => $header,
+            };
+        }, $headers ?: []);
+
+        $required = array_merge(['full_name', 'email'], collect($flow->invitation_columns ?? [])->filter(fn (array $column) => ! empty($column['required']))->pluck('handle')->all());
+        if (array_diff($required, $headers) !== []) {
+            throw ValidationException::withMessages(['signers_csv' => 'CSV headers must include full_name and email, plus all required invitation columns. Use the configured column titles as CSV headers.']);
         }
 
         return $headers;

@@ -35,10 +35,15 @@ class TorSigningTest extends TestCase
             'organisation_id' => $organisation->id,
             'title' => 'Queued import TOR',
             'content_html' => '<p>Terms.</p>',
+            'invitation_columns' => [
+                ['handle' => 'gender', 'label' => 'Gender', 'type' => 'text', 'required' => true],
+                ['handle' => 'group_link', 'label' => 'Group Link', 'type' => 'text', 'required' => true],
+            ],
+            'email_copy' => ['invitation' => '<p>Dear <strong>[fullname]</strong>, [organisation_name] selected you for [tor_title] as [gender].</p><p>Join the group: [group_link]. [tor_link]</p>'],
             'status' => 'active',
         ]);
         $path = 'tor-signer-imports/queued.csv';
-        $csv = "full_name,email,state,position,phone_number\nQueued Signer,queued@example.test,Lagos,Coordinator,08000000000\n";
+        $csv = "full_name,email,state,position,phone_number,gender,group_link\nQueued Signer,queued@example.test,Lagos,Coordinator,08000000000,male,https://chat.example.test/group\n";
         Storage::disk('local')->put($path, $csv);
         $importId = 'queued-import';
         Cache::put(ProcessTorSignerCsvImport::cacheKey($importId), [
@@ -55,8 +60,8 @@ class TorSigningTest extends TestCase
             $flow->id,
             $importId,
             $path,
-            ['full_name', 'email', 'state', 'position', 'phone_number'],
-            strlen("full_name,email,state,position,phone_number\n"),
+            ['full_name', 'email', 'state', 'position', 'phone_number', 'gender', 'group_link'],
+            strlen("full_name,email,state,position,phone_number,gender,group_link\n"),
         ))->handle();
 
         $this->assertDatabaseHas('tor_invitations', [
@@ -66,6 +71,18 @@ class TorSigningTest extends TestCase
             'status' => 'sent',
         ]);
         Mail::assertQueued(TorInvitationMail::class, 1);
+        $invitation = TorInvitation::query()->where('email', 'queued@example.test')->firstOrFail();
+        $this->assertSame(['gender' => 'male', 'group_link' => 'https://chat.example.test/group'], $invitation->invitation_values);
+        $rendered = (new TorInvitationMail($invitation->load('flow.organisation')))->render();
+        $this->assertStringContainsString('Dataphyte Foundation selected you for Queued import TOR as male.', $rendered);
+        $this->assertStringContainsString('<strong>Queued Signer</strong>', $rendered);
+        $this->assertStringContainsString('href="https://chat.example.test/group"', $rendered);
+        $this->assertStringContainsString('Read and sign the ToR', $rendered);
+        $this->assertStringContainsString('href="https://chat.example.test/group"', $rendered);
+        $this->assertStringContainsString('If the signing button above is not clickable', $rendered);
+        $this->assertStringContainsString('If the Group Link link above is not clickable', $rendered);
+        $register = app(TorSignerRegisterService::class)->csv($flow);
+        $this->assertSame(['Gender', 'Group Link'], array_slice(str_getcsv(strtok($register, "\n")), 2, 2));
         Storage::disk('local')->assertMissing($path);
         $this->assertSame('complete', Cache::get(ProcessTorSignerCsvImport::cacheKey($importId))['status']);
     }
@@ -95,6 +112,8 @@ class TorSigningTest extends TestCase
                     ['handle' => 'agreement_cd456', 'label' => 'I confirm these details are accurate.', 'help' => '', 'type' => 'checkbox', 'required' => true],
                 ],
             ]],
+            'collect_signer_location' => true,
+            'require_signer_location' => true,
             'status' => 'active',
         ]);
         $invitation = TorInvitation::query()->create(['tor_flow_id' => $flow->id, 'expected_name' => 'Ada Example', 'state' => 'Lagos', 'position' => 'Coordinator', 'phone_number' => '08000000000', 'email' => 'signer@example.test', 'token' => str_repeat('a', 80)]);
@@ -107,6 +126,7 @@ class TorSigningTest extends TestCase
 
         $this->post(route('tor.public.sign', $invitation->token), [
             'agree' => '1', 'full_name' => 'Ada Example', 'signature_method' => 'type',
+            'location_consent' => '1', 'location_latitude' => '9.0765000', 'location_longitude' => '7.3986000', 'location_accuracy' => '12',
             'signer_fields' => ['bank_name_ab123' => 'Example Bank', 'agreement_cd456' => '1'],
         ])->assertRedirect(route('tor.public.show', $invitation->token));
 
@@ -115,6 +135,9 @@ class TorSigningTest extends TestCase
         $this->assertNotEmpty($fresh->verification_code);
         $this->assertNotEmpty($fresh->document_hash);
         $this->assertSame('Example Bank', $fresh->signer_field_values['bank_name_ab123']);
+        $this->assertSame('9.0765000', $fresh->latitude);
+        $this->assertSame('7.3986000', $fresh->longitude);
+        $this->assertSame('12.00', $fresh->location_accuracy);
         Storage::disk('local')->assertExists($fresh->signed_pdf_path);
         $this->get(route('tor.public.download', $invitation->token))
             ->assertOk()
@@ -127,7 +150,8 @@ class TorSigningTest extends TestCase
         $this->assertStringContainsString('Download your original signed copy', (new TorCompletedMail($fresh->load('flow.organisation'), 'signer'))->render());
         $this->assertStringContainsString('Download the organisation copy', (new TorCompletedMail($fresh->load('flow.organisation'), 'organisation'))->render());
         $csv = app(TorSignerRegisterService::class)->csv($flow->fresh());
-        $this->assertStringContainsString('email,bank_name,i_confirm_these_details_are_accurate', $csv);
+        $headers = str_getcsv(strtok($csv, "\n"));
+        $this->assertSame(['Bank Name', 'I confirm these details are accurate.'], array_slice($headers, 5, 2));
         $this->assertStringContainsString('Lagos,Coordinator,08000000000,signer@example.test', $csv);
         $this->assertStringContainsString('"Example Bank",Yes,signed', $csv);
         $this->assertStringContainsString(route('tor.public.download', $invitation->token), $csv);
@@ -165,6 +189,7 @@ class TorSigningTest extends TestCase
 
         $this->post(route('tor.public.sign', $mailFailureInvitation->token), [
             'agree' => '1', 'full_name' => 'Mail Failure Example', 'signature_method' => 'type',
+            'location_consent' => '1', 'location_latitude' => '9.0765000', 'location_longitude' => '7.3986000',
             'signer_fields' => ['bank_name_ab123' => 'Example Bank', 'agreement_cd456' => '1'],
         ])->assertRedirect(route('tor.public.show', $mailFailureInvitation->token));
 
@@ -193,6 +218,107 @@ class TorSigningTest extends TestCase
         $this->get(route('tor.public.show', $deadlineInvitation->token))
             ->assertOk()
             ->assertSee('Complete signing');
+    }
+
+    public function test_location_collection_is_configured_per_tor_flow(): void
+    {
+        Storage::fake('local');
+        Mail::fake();
+
+        $organisation = Organisation::query()->create([
+            'name' => 'Location Controls Organisation',
+            'slug' => 'location-controls-organisation',
+            'status' => 'active',
+        ]);
+
+        $withoutLocation = TorFlow::query()->create([
+            'organisation_id' => $organisation->id,
+            'title' => 'No location TOR',
+            'content_html' => '<p>Terms.</p>',
+            'status' => 'active',
+        ]);
+        $withoutLocationInvitation = TorInvitation::query()->create([
+            'tor_flow_id' => $withoutLocation->id,
+            'expected_name' => 'No Location Signer',
+            'email' => 'no-location@example.test',
+            'token' => str_repeat('n', 80),
+        ]);
+
+        $this->get(route('tor.public.show', $withoutLocationInvitation->token))
+            ->assertOk()
+            ->assertDontSee('I consent to include my current location');
+        $this->post(route('tor.public.sign', $withoutLocationInvitation->token), [
+            'agree' => '1',
+            'full_name' => 'No Location Signer',
+            'signature_method' => 'type',
+        ])->assertRedirect(route('tor.public.show', $withoutLocationInvitation->token))
+            ->assertSessionHasNoErrors();
+        $this->assertDatabaseHas('tor_invitations', [
+            'id' => $withoutLocationInvitation->id,
+            'status' => 'signed',
+            'latitude' => null,
+            'longitude' => null,
+        ]);
+
+        $optionalLocation = TorFlow::query()->create([
+            'organisation_id' => $organisation->id,
+            'title' => 'Optional location TOR',
+            'content_html' => '<p>Terms.</p>',
+            'collect_signer_location' => true,
+            'require_signer_location' => false,
+            'status' => 'active',
+        ]);
+        $optionalLocationInvitation = TorInvitation::query()->create([
+            'tor_flow_id' => $optionalLocation->id,
+            'expected_name' => 'Optional Location Signer',
+            'email' => 'optional-location@example.test',
+            'token' => str_repeat('o', 80),
+        ]);
+
+        $this->get(route('tor.public.show', $optionalLocationInvitation->token))
+            ->assertOk()
+            ->assertSee('I consent to include my current location')
+            ->assertSee('Optional.');
+        $this->post(route('tor.public.sign', $optionalLocationInvitation->token), [
+            'agree' => '1',
+            'full_name' => 'Optional Location Signer',
+            'signature_method' => 'type',
+        ])->assertRedirect(route('tor.public.show', $optionalLocationInvitation->token));
+        $this->assertDatabaseHas('tor_invitations', [
+            'id' => $optionalLocationInvitation->id,
+            'status' => 'signed',
+            'latitude' => null,
+            'longitude' => null,
+        ]);
+
+        $requiredLocation = TorFlow::query()->create([
+            'organisation_id' => $organisation->id,
+            'title' => 'Required location TOR',
+            'content_html' => '<p>Terms.</p>',
+            'collect_signer_location' => true,
+            'require_signer_location' => true,
+            'status' => 'active',
+        ]);
+        $requiredLocationInvitation = TorInvitation::query()->create([
+            'tor_flow_id' => $requiredLocation->id,
+            'expected_name' => 'Required Location Signer',
+            'email' => 'required-location@example.test',
+            'token' => str_repeat('r', 80),
+        ]);
+
+        $this->get(route('tor.public.show', $requiredLocationInvitation->token))
+            ->assertOk()
+            ->assertSee('I consent to include my current location')
+            ->assertSee('Required to complete signing.');
+        $this->post(route('tor.public.sign', $requiredLocationInvitation->token), [
+            'agree' => '1',
+            'full_name' => 'Required Location Signer',
+            'signature_method' => 'type',
+        ])->assertSessionHasErrors(['location_consent', 'location_latitude', 'location_longitude']);
+        $this->assertDatabaseHas('tor_invitations', [
+            'id' => $requiredLocationInvitation->id,
+            'status' => 'clicked',
+        ]);
     }
 
     public function test_verified_bank_account_fields_are_saved_and_exported(): void
@@ -237,6 +363,8 @@ class TorSigningTest extends TestCase
                     'required' => true,
                 ]],
             ]],
+            'collect_signer_location' => true,
+            'require_signer_location' => true,
             'status' => 'active',
         ]);
         $invitation = TorInvitation::query()->create([
@@ -261,6 +389,7 @@ class TorSigningTest extends TestCase
 
         $this->post(route('tor.public.sign', $invitation->token), [
             'agree' => '1', 'full_name' => 'Ada Example', 'signature_method' => 'type',
+            'location_consent' => '1', 'location_latitude' => '9.0765000', 'location_longitude' => '7.3986000',
             'signer_fields' => ['payment_account' => ['bank_code' => '058', 'account_number' => '0001234567']],
         ])->assertSessionHasErrors('signer_fields.payment_account.account_name_confirmed');
 
@@ -268,6 +397,9 @@ class TorSigningTest extends TestCase
             'agree' => '1',
             'full_name' => 'Ada Example',
             'signature_method' => 'type',
+            'location_consent' => '1',
+            'location_latitude' => '9.0765000',
+            'location_longitude' => '7.3986000',
             'signer_fields' => [
                 'payment_account' => ['bank_code' => '058', 'account_number' => '0001234567', 'account_name_confirmed' => '1'],
             ],
@@ -281,8 +413,12 @@ class TorSigningTest extends TestCase
             'account_name_confirmed' => true,
         ], $invitation->fresh()->signer_field_values['payment_account']);
         $csv = app(TorSignerRegisterService::class)->csv($flow);
-        $this->assertStringContainsString('payment_account', $csv);
-        $this->assertStringContainsString('Bank: Example Bank | Account number: 0001234567 | Account name: Ada Example', $csv);
+        $headers = str_getcsv(strtok($csv, "\n"));
+        $this->assertSame(['Bank', 'Account number', 'Account name'], array_slice($headers, 5, 3));
+        $this->assertContains('ip_address', $headers);
+        $this->assertContains('latitude', $headers);
+        $this->assertContains('longitude', $headers);
+        $this->assertStringContainsString('"Example Bank",0001234567,"Ada Example"', $csv);
         $freshInvitation = $invitation->fresh(['flow.organisation']);
         $this->assertSame('Please review :tor_title, :full_name.', $freshInvitation->flow->email_copy['invitation']);
         $this->assertStringContainsString('Please review Bank details TOR, Ada Example.', (new TorInvitationMail($freshInvitation))->render());

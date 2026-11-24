@@ -88,6 +88,30 @@ class ProcessTorSignerCsvImport implements ShouldQueue
                     continue;
                 }
 
+                $invitationValues = [];
+                $missingRequiredColumn = false;
+                foreach ($flow->invitation_columns ?? [] as $column) {
+                    $value = $this->nullableValue($row[$column['handle']] ?? null);
+                    if (! empty($column['required']) && $value === null) {
+                        $this->error($result, "Row {$rowNumber}: {$column['label']} is required.");
+                        $result['failed']++;
+                        $missingRequiredColumn = true;
+                        break;
+                    }
+                    if ($value !== null && ($column['type'] ?? 'text') === 'link' && ! filter_var($value, FILTER_VALIDATE_URL)) {
+                        $this->error($result, "Row {$rowNumber}: {$column['label']} must be a valid URL.");
+                        $result['failed']++;
+                        $missingRequiredColumn = true;
+                        break;
+                    }
+                    if ($value !== null) {
+                        $invitationValues[$column['handle']] = $value;
+                    }
+                }
+                if ($missingRequiredColumn) {
+                    continue;
+                }
+
                 try {
                     $invitation = TorInvitation::query()->firstOrNew(['tor_flow_id' => $flow->id, 'email' => $email]);
                     if (! $invitation->exists) {
@@ -99,6 +123,7 @@ class ProcessTorSignerCsvImport implements ShouldQueue
                             'state' => $this->nullableValue($row['state'] ?? null),
                             'position' => $this->nullableValue($row['position'] ?? null),
                             'phone_number' => $this->nullableValue($row['phone_number'] ?? null),
+                            'invitation_values' => $invitationValues,
                         ]);
                     }
                     $invitation->save();

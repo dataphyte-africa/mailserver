@@ -28,6 +28,10 @@ class TorSigningService
                 'status' => 'signed', 'signer_name' => $data['full_name'], 'signature_method' => $data['signature_method'],
                 'signature_data' => $signatureData, 'signer_field_values' => $data['signer_field_values'] ?? [],
                 'verification_code' => $code, 'signed_at' => now(), 'ip_address' => $ip,
+                'latitude' => $data['signing_location']['latitude'] ?? null,
+                'longitude' => $data['signing_location']['longitude'] ?? null,
+                'location_accuracy' => $data['signing_location']['accuracy'] ?? null,
+                'location_captured_at' => $data['signing_location']['captured_at'] ?? null,
             ])->save();
 
             $path = app(TorPdfService::class)->generate($invitation->fresh(['flow.organisation']));

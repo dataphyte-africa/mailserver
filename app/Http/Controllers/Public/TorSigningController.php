@@ -54,7 +54,19 @@ class TorSigningController extends Controller
     public function sign(string $token, Request $request, TorSigningService $signing): RedirectResponse
     {
         $invitation = TorInvitation::query()->where('token', $token)->with('flow.organisation')->firstOrFail();
-        $data = $request->validate(['agree' => ['accepted'], 'full_name' => ['required', 'string', 'max:255'], 'signature_method' => ['required', 'in:snap,draw,type'], 'signature_drawn' => ['nullable', 'string', 'max:200000'], 'signature_upload' => ['nullable', 'image', 'max:5120']]);
+        $collectLocation = $invitation->flow->collect_signer_location;
+        $requireLocation = $collectLocation && $invitation->flow->require_signer_location;
+        $data = $request->validate([
+            'agree' => ['accepted'],
+            'full_name' => ['required', 'string', 'max:255'],
+            'signature_method' => ['required', 'in:snap,draw,type'],
+            'signature_drawn' => ['nullable', 'string', 'max:200000'],
+            'signature_upload' => ['nullable', 'image', 'max:5120'],
+            'location_consent' => $requireLocation ? ['required', 'accepted'] : ($collectLocation ? ['sometimes', 'accepted'] : ['nullable']),
+            'location_latitude' => $requireLocation ? ['required', 'numeric', 'between:-90,90'] : ['nullable', 'numeric', 'between:-90,90', 'required_with:location_longitude'],
+            'location_longitude' => $requireLocation ? ['required', 'numeric', 'between:-180,180'] : ['nullable', 'numeric', 'between:-180,180', 'required_with:location_latitude'],
+            'location_accuracy' => ['nullable', 'numeric', 'min:0', 'max:100000'],
+        ]);
         if ($data['signature_method'] === 'snap') {
             $request->validate(['signature_upload' => ['required', 'image', 'max:5120']]);
         }
@@ -62,6 +74,14 @@ class TorSigningController extends Controller
             $request->validate(['signature_drawn' => ['required', 'regex:/^data:image\/png;base64,/']]);
         }
         $data['signer_field_values'] = $this->validateSignerFields($request, $invitation, app(PaystackAccountService::class));
+        $data['signing_location'] = $collectLocation && ! empty($data['location_consent']) && isset($data['location_latitude'], $data['location_longitude'])
+            ? [
+                'latitude' => $data['location_latitude'],
+                'longitude' => $data['location_longitude'],
+                'accuracy' => $data['location_accuracy'] ?? null,
+                'captured_at' => now(),
+            ]
+            : null;
         $signing->complete($invitation, $data, $request->file('signature_upload'), (string) $request->ip());
 
         return redirect()->to(route('tor.public.show', $token, false))->with('success', 'Your TOR has been signed and emailed.');

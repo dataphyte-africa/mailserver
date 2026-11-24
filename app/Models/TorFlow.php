@@ -8,9 +8,9 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class TorFlow extends Model
 {
-    protected $fillable = ['organisation_id', 'title', 'content_html', 'content_bard', 'internal_recipients', 'email_copy', 'signer_fields', 'status', 'activated_at', 'signing_opens_at', 'signing_deadline'];
+    protected $fillable = ['organisation_id', 'title', 'content_html', 'content_bard', 'internal_recipients', 'email_copy', 'signer_fields', 'invitation_columns', 'status', 'activated_at', 'signing_opens_at', 'signing_deadline', 'collect_signer_location', 'require_signer_location'];
 
-    protected $casts = ['content_bard' => 'array', 'internal_recipients' => 'array', 'email_copy' => 'array', 'signer_fields' => 'array', 'activated_at' => 'datetime', 'signing_opens_at' => 'datetime', 'signing_deadline' => 'datetime'];
+    protected $casts = ['content_bard' => 'array', 'internal_recipients' => 'array', 'email_copy' => 'array', 'signer_fields' => 'array', 'invitation_columns' => 'array', 'activated_at' => 'datetime', 'signing_opens_at' => 'datetime', 'signing_deadline' => 'datetime', 'collect_signer_location' => 'boolean', 'require_signer_location' => 'boolean'];
 
     public function acceptsSignatures(): bool
     {

@@ -13,27 +13,40 @@ class TorSignerRegisterService
     {
         $stream = fopen('php://temp', 'r+');
         $fields = $flow->signerInputFields();
+        $invitationColumns = $flow->invitation_columns ?? [];
+        $usesLegacyProfileColumns = $invitationColumns === [];
         $headers = [
-            'full_name', 'state', 'position', 'phone_number', 'email',
+            'full_name',
+            ...($usesLegacyProfileColumns ? ['state', 'position', 'phone_number'] : []),
+            'email',
+            ...$this->invitationHeaders($invitationColumns),
             ...$this->fieldHeaders($fields),
-            'status', 'signed_at', 'unique_link', 'signer_copy_link', 'company_copy_link',
+            'status', 'signed_at', 'ip_address', 'latitude', 'longitude', 'location_accuracy_m', 'location_captured_at',
+            'unique_link', 'signer_copy_link', 'company_copy_link',
         ];
         fputcsv($stream, $headers, ',', '"', '\\');
 
-        $flow->invitations()->orderBy('email')->get()->each(function (TorInvitation $invitation) use ($stream, $fields): void {
+        $flow->invitations()->orderBy('email')->get()->each(function (TorInvitation $invitation) use ($stream, $fields, $invitationColumns, $usesLegacyProfileColumns): void {
             $signedCopy = $invitation->isComplete() && $invitation->signed_pdf_path
                 ? $this->urls->signedCopyUrl($invitation)
                 : '';
 
             fputcsv($stream, [
                 $this->csvValue($invitation->signer_name ?: $invitation->expected_name),
-                $this->csvValue($invitation->state),
-                $this->csvValue($invitation->position),
-                $this->csvValue($invitation->phone_number),
+                ...($usesLegacyProfileColumns ? [$this->csvValue($invitation->state), $this->csvValue($invitation->position), $this->csvValue($invitation->phone_number)] : []),
                 $this->csvValue($invitation->email),
-                ...collect($fields)->map(fn (array $field) => $this->csvValue($this->fieldValue($invitation->signer_field_values[$field['handle']] ?? null, $field['type'] ?? 'text')))->all(),
+                ...collect($invitationColumns)->map(fn (array $column) => $this->csvValue($invitation->invitation_values[$column['handle']] ?? null))->all(),
+                ...collect($fields)->flatMap(fn (array $field) => $this->fieldValues(
+                    $invitation->signer_field_values[$field['handle']] ?? null,
+                    $field['type'] ?? 'text',
+                ))->map(fn ($value) => $this->csvValue($value))->all(),
                 $this->csvValue($invitation->status),
                 $invitation->signed_at?->toIso8601String() ?? '',
+                $this->csvValue($invitation->ip_address),
+                $invitation->latitude ?? '',
+                $invitation->longitude ?? '',
+                $invitation->location_accuracy ?? '',
+                $invitation->location_captured_at?->toIso8601String() ?? '',
                 $this->urls->signingUrl($invitation),
                 $signedCopy,
                 $signedCopy,
@@ -47,6 +60,12 @@ class TorSignerRegisterService
         return $csv;
     }
 
+    /** @param array<int, array<string, mixed>> $columns */
+    private function invitationHeaders(array $columns): array
+    {
+        return collect($columns)->map(fn (array $column) => $column['label'] ?? 'Additional information')->all();
+    }
+
     public function filename(TorFlow $flow, bool $final): string
     {
         $suffix = $final ? 'final-signer-register' : 'signer-register';
@@ -57,37 +76,56 @@ class TorSignerRegisterService
     /** @param array<int, array<string, mixed>> $fields */
     private function fieldHeaders(array $fields): array
     {
-        $used = [];
+        $used = array_fill_keys(['full_name', 'state', 'position', 'phone_number', 'email', 'status', 'signed_at', 'ip_address', 'latitude', 'longitude', 'location_accuracy_m', 'location_captured_at', 'unique_link', 'signer_copy_link', 'company_copy_link'], 1);
 
-        return collect($fields)->map(function (array $field) use (&$used): string {
-            $label = str($field['label'] ?? 'additional_information')
+        return collect($fields)->flatMap(function (array $field) use (&$used): array {
+            if (($field['type'] ?? 'text') === 'bank_account') {
+                return [
+                    $this->uniqueHeader('Bank', $used),
+                    $this->uniqueHeader('Account number', $used),
+                    $this->uniqueHeader('Account name', $used),
+                ];
+            }
+
+            return [$this->uniqueHeader($field['label'] ?? 'additional_information', $used)];
+        })->all();
+    }
+
+    /** @param array<string, int> $used */
+    private function uniqueHeader(string $label, array &$used): string
+    {
+        $label = trim($label);
+        $label = $label !== '' ? $label : 'Additional information';
+        $key = str($label)
                 ->ascii()
                 ->lower()
                 ->replaceMatches('/[^a-z0-9]+/', '_')
                 ->trim('_')
                 ->toString();
-            $label = $label !== '' ? $label : 'additional_information';
-            $used[$label] = ($used[$label] ?? 0) + 1;
+        $key = $key !== '' ? $key : 'additional_information';
+        $used[$key] = ($used[$key] ?? 0) + 1;
 
-            return $used[$label] === 1 ? $label : $label.'_'.$used[$label];
-        })->all();
+        return $used[$key] === 1 ? $label : $label.' ('.$used[$key].')';
     }
 
-    private function fieldValue(mixed $value, string $type): string
+    /** @return array<int, string> */
+    private function fieldValues(mixed $value, string $type): array
     {
+        if ($type === 'bank_account') {
+            $value = is_array($value) ? $value : [];
+
+            return [
+                (string) ($value['bank_name'] ?? ''),
+                (string) ($value['account_number'] ?? ''),
+                (string) ($value['account_name'] ?? ''),
+            ];
+        }
+
         if ($type === 'checkbox') {
-            return $value ? 'Yes' : 'No';
+            return [$value ? 'Yes' : 'No'];
         }
 
-        if (is_array($value)) {
-            return collect([
-                'Bank' => $value['bank_name'] ?? null,
-                'Account number' => $value['account_number'] ?? null,
-                'Account name' => $value['account_name'] ?? null,
-            ])->filter(fn ($item) => filled($item))->map(fn ($item, $label) => "{$label}: {$item}")->implode(' | ');
-        }
-
-        return (string) $value;
+        return [(string) $value];
     }
 
     private function csvValue(mixed $value): string
