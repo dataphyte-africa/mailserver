@@ -11,35 +11,61 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Throwable;
 
 class TorSigningService
 {
-    public function complete(TorInvitation $invitation, array $data, ?UploadedFile $signatureUpload, string $ip): TorInvitation
+    /** @param array<string, UploadedFile> $passportPhotos */
+    public function complete(TorInvitation $invitation, array $data, ?UploadedFile $signatureUpload, string $ip, array $passportPhotos = [], ?GoogleDriveOrganisationUploadStorage $drive = null): TorInvitation
     {
-        $completedInvitation = DB::transaction(function () use ($invitation, $data, $signatureUpload, $ip): TorInvitation {
-            $invitation = TorInvitation::query()->lockForUpdate()->findOrFail($invitation->id);
-            abort_if($invitation->status === 'signed', 422, 'This TOR has already been signed.');
-            abort_if($invitation->status === 'revoked', 403, 'This signing link has been revoked.');
-            abort_if(! $invitation->flow->acceptsSignatures(), 403, 'This TOR is not currently available for signing.');
+        $drive ??= app(GoogleDriveOrganisationUploadStorage::class);
+        $uploadedPhotoIds = [];
 
-            $signatureData = $this->signatureData($data, $signatureUpload);
-            $code = hash('sha256', Str::uuid()->toString().config('app.key'));
-            $invitation->fill([
-                'status' => 'signed', 'signer_name' => $data['full_name'], 'signature_method' => $data['signature_method'],
-                'signature_data' => $signatureData, 'signer_field_values' => $data['signer_field_values'] ?? [],
-                'verification_code' => $code, 'signed_at' => now(), 'ip_address' => $ip,
-                'latitude' => $data['signing_location']['latitude'] ?? null,
-                'longitude' => $data['signing_location']['longitude'] ?? null,
-                'location_accuracy' => $data['signing_location']['accuracy'] ?? null,
-                'location_captured_at' => $data['signing_location']['captured_at'] ?? null,
-            ])->save();
+        try {
+            if ($passportPhotos !== []) {
+                $invitation->loadMissing('flow.organisation');
+                foreach ($passportPhotos as $handle => $photo) {
+                    $stored = $drive->uploadTorPassportPhoto($photo, $invitation->flow, $invitation->flow->organisation, $invitation->id);
+                    $data['signer_field_values'][$handle] = [
+                        'drive_file_id' => $stored['id'],
+                        'drive_url' => $stored['url'],
+                        'filename' => $stored['filename'],
+                    ];
+                    $uploadedPhotoIds[] = $stored['id'];
+                }
+            }
 
-            $path = app(TorPdfService::class)->generate($invitation->fresh(['flow.organisation']));
-            $invitation->update(['signed_pdf_path' => $path, 'document_hash' => hash('sha256', Storage::disk('local')->get($path))]);
-            $invitation->refresh();
+            $completedInvitation = DB::transaction(function () use ($invitation, $data, $signatureUpload, $ip): TorInvitation {
+                $invitation = TorInvitation::query()->lockForUpdate()->findOrFail($invitation->id);
+                abort_if($invitation->status === 'signed', 422, 'This TOR has already been signed.');
+                abort_if($invitation->status === 'revoked', 403, 'This signing link has been revoked.');
+                abort_if(! $invitation->flow->acceptsSignatures(), 403, 'This TOR is not currently available for signing.');
 
-            return $invitation;
-        });
+                $signatureData = $this->signatureData($data, $signatureUpload);
+                $code = hash('sha256', Str::uuid()->toString().config('app.key'));
+                $invitation->fill([
+                    'status' => 'signed', 'signer_name' => $data['full_name'], 'signature_method' => $data['signature_method'],
+                    'signature_data' => $signatureData, 'signer_field_values' => $data['signer_field_values'] ?? [],
+                    'verification_code' => $code, 'signed_at' => now(), 'ip_address' => $ip,
+                    'latitude' => $data['signing_location']['latitude'] ?? null,
+                    'longitude' => $data['signing_location']['longitude'] ?? null,
+                    'location_accuracy' => $data['signing_location']['accuracy'] ?? null,
+                    'location_captured_at' => $data['signing_location']['captured_at'] ?? null,
+                ])->save();
+
+                $path = app(TorPdfService::class)->generate($invitation->fresh(['flow.organisation']));
+                $invitation->update(['signed_pdf_path' => $path, 'document_hash' => hash('sha256', Storage::disk('local')->get($path))]);
+                $invitation->refresh();
+
+                return $invitation;
+            });
+        } catch (Throwable $exception) {
+            foreach ($uploadedPhotoIds as $fileId) {
+                $drive->delete($fileId);
+            }
+
+            throw $exception;
+        }
 
         $this->sendCompletedCopies($completedInvitation);
 

@@ -39,6 +39,13 @@
         <div class="tor-stat"><span class="tor-stat-value">{{ $stats['signed'] }}</span><span class="tor-stat-label">Signed</span></div>
     </section>
 
+    @if($flow->signerInputFields() !== [])
+        <section class="tor-configured-fields" aria-label="Signer form fields">
+            <div><p class="tor-eyebrow">Signing form</p><h2>Required signer fields</h2><p>These fields appear on each signer’s secure TOR page; they are separate from CSV import columns.</p></div>
+            <div class="tor-configured-field-list">@foreach($flow->signerInputFields() as $field)<span class="tor-configured-field"><strong>{{ $field['label'] }}</strong><small>{{ str($field['type'])->replace('_', ' ')->title() }}{{ ! empty($field['required']) ? ' · Required' : ' · Optional' }}</small></span>@endforeach</div>
+        </section>
+    @endif
+
     <section class="tor-manage-grid">
         <div class="tor-import-stack">
             <form class="tor-import-card" method="POST" enctype="multipart/form-data" action="{{ cp_route('tor-flows.import', $flow) }}">@csrf

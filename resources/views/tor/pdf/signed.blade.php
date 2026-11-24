@@ -17,7 +17,7 @@ article p{margin:0 0 7px}article h2{font-size:14.5pt;line-height:1.16;margin:14p
 <h3>{{ $section['heading'] }}</h3>
 @foreach($section['fields'] as $field)
 @php($value = ($invitation->signer_field_values ?? [])[$field['handle']] ?? null)
-<p><strong>{{ $field['label'] }}:</strong> @if(is_array($value)){{ collect(['Bank' => $value['bank_name'] ?? null, 'Account number' => $value['account_number'] ?? null, 'Account name' => $value['account_name'] ?? null])->filter()->map(fn ($item, $label) => $label.': '.$item)->implode(' · ') ?: '—' }}@elseif($field['type'] === 'checkbox'){{ $value ? 'Yes' : 'No' }}@else{{ $value ?? '—' }}@endif</p>
+<p><strong>{{ $field['label'] }}:</strong> @if($field['type'] === 'passport_photo'){{ is_array($value) && filled($value['drive_url'] ?? null) ? 'Secure photo stored in organisation Drive' : '—' }}@elseif(is_array($value)){{ collect(['Bank' => $value['bank_name'] ?? null, 'Account number' => $value['account_number'] ?? null, 'Account name' => $value['account_name'] ?? null])->filter()->map(fn ($item, $label) => $label.': '.$item)->implode(' · ') ?: '—' }}@elseif($field['type'] === 'checkbox'){{ $value ? 'Yes' : 'No' }}@else{{ $value ?? '—' }}@endif</p>
 @endforeach
 @endforeach
 <p><strong>Signature</strong></p>@if($invitation->signature_method === 'snap')<img class="signature" src="{{ storage_path('app/private/'.$invitation->signature_data) }}">@elseif($invitation->signature_method === 'draw')<img class="signature" src="{{ $invitation->signature_data }}">@else<p style="font-family:cursive;font-size:24pt">{{ $invitation->signer_name }}</p>@endif</section>

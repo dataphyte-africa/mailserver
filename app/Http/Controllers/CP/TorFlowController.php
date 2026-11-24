@@ -307,7 +307,7 @@ class TorFlowController
             ->filter(fn (array $section) => ($section['type'] ?? null) === 'section' && filled($section['heading'] ?? null))
             ->map(function (array $section): array {
                 $fields = collect($section['fields'] ?? [])
-                    ->filter(fn (array $field) => in_array($field['type'] ?? null, ['text', 'textarea', 'date', 'checkbox', 'bank_account'], true) && filled($field['label'] ?? null))
+                    ->filter(fn (array $field) => in_array($field['type'] ?? null, ['text', 'textarea', 'date', 'checkbox', 'bank_account', 'passport_photo'], true) && filled($field['label'] ?? null))
                     ->map(fn (array $field): array => [
                         'handle' => filled($field['handle'] ?? null) && preg_match('/^[a-z0-9_]+$/', $field['handle'])
                             ? $field['handle']

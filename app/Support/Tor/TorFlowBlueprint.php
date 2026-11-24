@@ -90,6 +90,7 @@ class TorFlowBlueprint
                                 'date' => self::inputSet('Date', 'A date selected by the signer.'),
                                 'checkbox' => self::inputSet('Acknowledgement checkbox', 'An acknowledgement the signer can confirm.'),
                                 'bank_account' => self::inputSet('Verified bank account', 'A bank, account number and account name verified through Paystack.'),
+                                'passport_photo' => self::inputSet('Passport / face photo', 'Allows camera capture or image upload. The signer’s device checks for one clear face before the form can be submitted; the final image is stored privately in the organisation Drive folder.'),
                             ],
                         ]),
                     ],

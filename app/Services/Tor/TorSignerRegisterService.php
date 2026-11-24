@@ -87,6 +87,10 @@ class TorSignerRegisterService
                 ];
             }
 
+            if (($field['type'] ?? 'text') === 'passport_photo') {
+                return [$this->uniqueHeader($field['label'].' link', $used)];
+            }
+
             return [$this->uniqueHeader($field['label'] ?? 'additional_information', $used)];
         })->all();
     }
@@ -123,6 +127,10 @@ class TorSignerRegisterService
 
         if ($type === 'checkbox') {
             return [$value ? 'Yes' : 'No'];
+        }
+
+        if ($type === 'passport_photo') {
+            return [(string) (is_array($value) ? ($value['drive_url'] ?? '') : '')];
         }
 
         return [(string) $value];

@@ -321,6 +321,49 @@ class TorSigningTest extends TestCase
         ]);
     }
 
+    public function test_passport_photo_requires_a_completed_device_quality_check(): void
+    {
+        Storage::fake('local');
+        Mail::fake();
+
+        $organisation = Organisation::query()->create([
+            'name' => 'Photo Quality Organisation',
+            'slug' => 'photo-quality-organisation',
+            'status' => 'active',
+        ]);
+        $flow = TorFlow::query()->create([
+            'organisation_id' => $organisation->id,
+            'title' => 'Photo quality TOR',
+            'content_html' => '<p>Terms.</p>',
+            'signer_fields' => [[
+                'type' => 'section',
+                'heading' => 'Photo',
+                'instructions' => '',
+                'fields' => [[
+                    'handle' => 'passport_photo',
+                    'label' => 'Passport photo',
+                    'type' => 'passport_photo',
+                    'required' => true,
+                ]],
+            ]],
+            'status' => 'active',
+        ]);
+        $invitation = TorInvitation::query()->create([
+            'tor_flow_id' => $flow->id,
+            'expected_name' => 'Photo Signer',
+            'email' => 'photo@example.test',
+            'token' => str_repeat('p', 80),
+        ]);
+
+        $this->post(route('tor.public.sign', $invitation->token), [
+            'agree' => '1',
+            'full_name' => 'Photo Signer',
+            'signature_method' => 'type',
+            'signer_fields' => ['passport_photo' => \Illuminate\Http\UploadedFile::fake()->image('passport.jpg', 800, 800)],
+        ])->assertSessionHasErrors('signer_fields.passport_photo');
+        $this->assertDatabaseHas('tor_invitations', ['id' => $invitation->id, 'status' => 'pending']);
+    }
+
     public function test_verified_bank_account_fields_are_saved_and_exported(): void
     {
         Storage::fake('local');

@@ -9,6 +9,7 @@ use App\Models\TorInvitation;
 use App\Services\Tor\TorSigningService;
 use App\Services\Tor\TorPublicUrlService;
 use App\Services\Tor\PaystackAccountService;
+use App\Services\Tor\GoogleDriveOrganisationUploadStorage;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Mail;
@@ -73,7 +74,8 @@ class TorSigningController extends Controller
         if ($data['signature_method'] === 'draw') {
             $request->validate(['signature_drawn' => ['required', 'regex:/^data:image\/png;base64,/']]);
         }
-        $data['signer_field_values'] = $this->validateSignerFields($request, $invitation, app(PaystackAccountService::class));
+        $signerFields = $this->validateSignerFields($request, $invitation, app(PaystackAccountService::class));
+        $data['signer_field_values'] = $signerFields['values'];
         $data['signing_location'] = $collectLocation && ! empty($data['location_consent']) && isset($data['location_latitude'], $data['location_longitude'])
             ? [
                 'latitude' => $data['location_latitude'],
@@ -82,7 +84,7 @@ class TorSigningController extends Controller
                 'captured_at' => now(),
             ]
             : null;
-        $signing->complete($invitation, $data, $request->file('signature_upload'), (string) $request->ip());
+        $signing->complete($invitation, $data, $request->file('signature_upload'), (string) $request->ip(), $signerFields['passport_photos'], app(GoogleDriveOrganisationUploadStorage::class));
 
         return redirect()->to(route('tor.public.show', $token, false))->with('success', 'Your TOR has been signed and emailed.');
     }
@@ -125,10 +127,12 @@ class TorSigningController extends Controller
         return Storage::disk('local')->download($invitation->signed_pdf_path, $urls->signedCopyFilename($invitation));
     }
 
+    /** @return array{values: array<string, mixed>, passport_photos: array<string, \Illuminate\Http\UploadedFile>} */
     private function validateSignerFields(Request $request, TorInvitation $invitation, PaystackAccountService $paystack): array
     {
         $rules = [];
         $bankFields = [];
+        $passportPhotoFields = [];
         foreach ($invitation->flow->signerInputFields() as $field) {
             $key = 'signer_fields.'.$field['handle'];
             if ($field['type'] === 'bank_account') {
@@ -136,6 +140,11 @@ class TorSigningController extends Controller
                 $rules[$key.'.account_number'] = ! empty($field['required']) ? ['required', 'regex:/^\\d{10}$/'] : ['nullable', 'regex:/^\\d{10}$/'];
                 $rules[$key.'.account_name_confirmed'] = ! empty($field['required']) ? ['required', 'accepted'] : ['nullable', 'accepted'];
                 $bankFields[] = $field;
+                continue;
+            }
+            if ($field['type'] === 'passport_photo') {
+                $rules[$key] = ! empty($field['required']) ? ['required', 'image', 'mimes:jpg,jpeg,png,webp', 'max:5120'] : ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:5120'];
+                $passportPhotoFields[] = $field;
                 continue;
             }
             $rules[$key] = match ($field['type']) {
@@ -178,7 +187,21 @@ class TorSigningController extends Controller
             ];
         }
 
-        return $values;
+        $passportPhotos = [];
+        foreach ($passportPhotoFields as $field) {
+            $handle = $field['handle'];
+            $photo = $request->file('signer_fields.'.$handle);
+            if (! $photo) {
+                continue;
+            }
+            if ($request->input('signer_field_quality.'.$handle) !== 'passed') {
+                throw ValidationException::withMessages(['signer_fields.'.$handle => 'Use a well-lit photo with one clear face before continuing.']);
+            }
+            $passportPhotos[$handle] = $photo;
+            unset($values[$handle]);
+        }
+
+        return ['values' => $values, 'passport_photos' => $passportPhotos];
     }
 
     private function signingUnavailableMessage(TorFlow $flow): ?string
