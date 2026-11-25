@@ -25,7 +25,10 @@ class TorSigningService
             if ($passportPhotos !== []) {
                 $invitation->loadMissing('flow.organisation');
                 foreach ($passportPhotos as $handle => $photo) {
-                    $stored = $drive->uploadTorPassportPhoto($photo, $invitation->flow, $invitation->flow->organisation, $invitation->id);
+                    $stored = $drive->uploadTorPassportPhoto(
+                        $photo, $invitation->flow, $invitation->flow->organisation, $invitation->id,
+                        $data['full_name'] ?? $invitation->expected_name ?? '',
+                    );
                     $data['signer_field_values'][$handle] = [
                         'drive_file_id' => $stored['id'],
                         'drive_url' => $stored['url'],

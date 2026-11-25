@@ -68,7 +68,8 @@ class TorSigningTest extends TestCase
             'tor_flow_id' => $flow->id,
             'email' => 'queued@example.test',
             'expected_name' => 'Queued Signer',
-            'status' => 'sent',
+            'status' => 'queued',
+            'sent_at' => null,
         ]);
         Mail::assertQueued(TorInvitationMail::class, 1);
         $invitation = TorInvitation::query()->where('email', 'queued@example.test')->firstOrFail();
@@ -247,6 +248,7 @@ class TorSigningTest extends TestCase
         $this->get(route('tor.public.show', $withoutLocationInvitation->token))
             ->assertOk()
             ->assertDontSee('I consent to include my current location');
+        $this->assertStringNotContainsString('google_maps_link', app(TorSignerRegisterService::class)->csv($withoutLocation));
         $this->post(route('tor.public.sign', $withoutLocationInvitation->token), [
             'agree' => '1',
             'full_name' => 'No Location Signer',
@@ -290,6 +292,16 @@ class TorSigningTest extends TestCase
             'latitude' => null,
             'longitude' => null,
         ]);
+
+        $register = app(TorSignerRegisterService::class);
+        $rows = array_map(fn ($line) => str_getcsv($line), explode("\n", trim($register->csv($optionalLocation))));
+        $mapColumn = array_search('google_maps_link', $rows[0], true);
+        $this->assertNotFalse($mapColumn);
+        $this->assertSame('', $rows[1][$mapColumn]);
+        $optionalLocationInvitation->update(['latitude' => '7.3741903', 'longitude' => '3.8981898']);
+        $rows = array_map(fn ($line) => str_getcsv($line), explode("\n", trim($register->csv($optionalLocation))));
+        $this->assertSame(count($rows[0]), count($rows[1]));
+        $this->assertSame('https://www.google.com/maps/dir/?api=1&destination=7.3741903%2C3.8981898&travelmode=driving', $rows[1][$mapColumn]);
 
         $requiredLocation = TorFlow::query()->create([
             'organisation_id' => $organisation->id,

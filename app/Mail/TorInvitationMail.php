@@ -18,6 +18,24 @@ class TorInvitationMail extends Mailable
 
     public function __construct(public readonly TorInvitation $invitation) {}
 
+    public function send($mailer)
+    {
+        $sent = parent::send($mailer);
+        if ($sent) {
+            $transactionId = $sent->getSymfonySentMessage()->getOriginalMessage()->getHeaders()
+                ->get('X-ElasticEmail-TransactionId')?->getBodyAsString();
+            $updates = ['sent_at' => now()];
+            if ($transactionId) {
+                $updates['elastic_email_transaction_id'] = $transactionId;
+            }
+            TorInvitation::whereKey($this->invitation->id)->update($updates);
+            TorInvitation::whereKey($this->invitation->id)->whereIn('status', ['pending', 'queued', 'sent'])
+                ->update(['status' => 'sent']);
+        }
+
+        return $sent;
+    }
+
     public function envelope(): Envelope
     {
         $o = $this->invitation->flow->organisation;

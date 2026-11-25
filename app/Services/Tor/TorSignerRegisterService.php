@@ -22,11 +22,12 @@ class TorSignerRegisterService
             ...$this->invitationHeaders($invitationColumns),
             ...$this->fieldHeaders($fields),
             'status', 'signed_at', 'ip_address', 'latitude', 'longitude', 'location_accuracy_m', 'location_captured_at',
+            ...($flow->collect_signer_location ? ['google_maps_link'] : []),
             'unique_link', 'signer_copy_link', 'company_copy_link',
         ];
         fputcsv($stream, $headers, ',', '"', '\\');
 
-        $flow->invitations()->orderBy('email')->get()->each(function (TorInvitation $invitation) use ($stream, $fields, $invitationColumns, $usesLegacyProfileColumns): void {
+        $flow->invitations()->orderBy('email')->get()->each(function (TorInvitation $invitation) use ($stream, $fields, $invitationColumns, $usesLegacyProfileColumns, $flow): void {
             $signedCopy = $invitation->isComplete() && $invitation->signed_pdf_path
                 ? $this->urls->signedCopyUrl($invitation)
                 : '';
@@ -47,6 +48,9 @@ class TorSignerRegisterService
                 $invitation->longitude ?? '',
                 $invitation->location_accuracy ?? '',
                 $invitation->location_captured_at?->toIso8601String() ?? '',
+                ...($flow->collect_signer_location ? [$invitation->latitude !== null && $invitation->longitude !== null
+                    ? 'https://www.google.com/maps/dir/?'.http_build_query(['api' => 1, 'destination' => $invitation->latitude.','.$invitation->longitude, 'travelmode' => 'driving'], '', '&', PHP_QUERY_RFC3986)
+                    : ''] : []),
                 $this->urls->signingUrl($invitation),
                 $signedCopy,
                 $signedCopy,

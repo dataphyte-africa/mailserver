@@ -134,8 +134,10 @@ class ProcessTorSignerCsvImport implements ShouldQueue
                         continue;
                     }
 
+                    if (in_array($invitation->status, [null, 'pending', 'sent'], true)) {
+                        $invitation->update(['status' => 'queued']);
+                    }
                     Mail::to($invitation->email)->queue((new TorInvitationMail($invitation->load('flow.organisation')))->onQueue('emails'));
-                    $invitation->update(['status' => 'sent', 'sent_at' => now()]);
                     $result['imported']++;
                     $result['invitations_queued']++;
                 } catch (Throwable $exception) {

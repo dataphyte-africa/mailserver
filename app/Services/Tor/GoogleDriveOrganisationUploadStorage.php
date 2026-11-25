@@ -26,7 +26,7 @@ class GoogleDriveOrganisationUploadStorage
     }
 
     /** @return array{id: string, url: string, filename: string} */
-    public function uploadTorPassportPhoto(UploadedFile $file, TorFlow $flow, Organisation $organisation, int $invitationId): array
+    public function uploadTorPassportPhoto(UploadedFile $file, TorFlow $flow, Organisation $organisation, int $invitationId, string $signerName): array
     {
         if (! $this->configured()) {
             throw new RuntimeException('Organisation upload storage is not configured. Please contact the organisation.');
@@ -36,7 +36,8 @@ class GoogleDriveOrganisationUploadStorage
         $torFolder = $this->ensureFolder($organisationFolder, 'TOR signing');
         $flowFolder = $this->ensureFolder($torFolder, 'TOR-'.$flow->id.'-'.Str::limit(Str::slug($flow->title), 80, ''));
         $extension = $file->extension() ?: 'jpg';
-        $filename = 'passport-photo-'.$invitationId.'-'.now()->format('Ymd-His').'.'.$extension;
+        $name = Str::limit(Str::slug($signerName), 120, '');
+        $filename = ($name !== '' ? $name : 'signer-'.$invitationId).'-passport.'.$extension;
         $metadata = json_encode(['name' => $filename, 'parents' => [$flowFolder]], JSON_THROW_ON_ERROR);
         $boundary = 'tor-passport-'.bin2hex(random_bytes(16));
         $body = "--{$boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{$metadata}\r\n";

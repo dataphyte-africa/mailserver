@@ -229,8 +229,10 @@ class TorFlowController
             return back()->with('success', 'The signer was saved, but their existing completed or revoked invitation was not re-sent.');
         }
 
+        if (in_array($invitation->status, [null, 'pending', 'sent'], true)) {
+            $invitation->update(['status' => 'queued']);
+        }
         Mail::to($invitation->email)->queue((new TorInvitationMail($invitation->load('flow.organisation')))->onQueue('emails'));
-        $invitation->update(['status' => 'sent', 'sent_at' => now()]);
 
         return back()->with('success', 'Signer added. Their unique invitation email has been queued.');
     }
