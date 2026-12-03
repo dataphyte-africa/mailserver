@@ -38,7 +38,7 @@ class TorSigningService
                 }
             }
 
-            $completedInvitation = DB::transaction(function () use ($invitation, $data, $signatureUpload, $ip): TorInvitation {
+            $completedInvitation = DB::transaction(function () use ($invitation, $data, $signatureUpload, $ip, $passportPhotos): TorInvitation {
                 $invitation = TorInvitation::query()->lockForUpdate()->findOrFail($invitation->id);
                 abort_if($invitation->status === 'signed', 422, 'This TOR has already been signed.');
                 abort_if($invitation->status === 'revoked', 403, 'This signing link has been revoked.');
@@ -56,7 +56,7 @@ class TorSigningService
                     'location_captured_at' => $data['signing_location']['captured_at'] ?? null,
                 ])->save();
 
-                $path = app(TorPdfService::class)->generate($invitation->fresh(['flow.organisation']));
+                $path = app(TorPdfService::class)->generate($invitation->fresh(['flow.organisation']), $passportPhotos);
                 $invitation->update(['signed_pdf_path' => $path, 'document_hash' => hash('sha256', Storage::disk('local')->get($path))]);
                 $invitation->refresh();
 

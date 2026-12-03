@@ -131,10 +131,13 @@ class TorSigningController extends Controller
     private function validateSignerFields(Request $request, TorInvitation $invitation, PaystackAccountService $paystack): array
     {
         $rules = [];
+        $messages = [];
+        $attributes = [];
         $bankFields = [];
         $passportPhotoFields = [];
         foreach ($invitation->flow->signerInputFields() as $field) {
             $key = 'signer_fields.'.$field['handle'];
+            $attributes[$key] = $field['label'];
             if ($field['type'] === 'bank_account') {
                 $rules[$key.'.bank_code'] = ! empty($field['required']) ? ['required', 'string', 'max:20'] : ['nullable', 'string', 'max:20'];
                 $rules[$key.'.account_number'] = ! empty($field['required']) ? ['required', 'regex:/^\\d{10}$/'] : ['nullable', 'regex:/^\\d{10}$/'];
@@ -143,6 +146,11 @@ class TorSigningController extends Controller
                 continue;
             }
             if ($field['type'] === 'passport_photo') {
+                $messages[$key.'.required'] = 'Please take or upload a photo for “'.$field['label'].'”, then select “Use this photo” before completing signing.';
+                $messages[$key.'.image'] = 'The photo for “'.$field['label'].'” could not be read. Please choose a JPG, PNG or WebP image.';
+                $messages[$key.'.mimes'] = 'Please use a JPG, PNG or WebP image for “'.$field['label'].'”.';
+                $messages[$key.'.max'] = 'The photo for “'.$field['label'].'” must be 5 MB or smaller.';
+                $messages[$key.'.uploaded'] = 'The photo for “'.$field['label'].'” could not be uploaded. Please choose an image smaller than 5 MB and try again.';
                 $rules[$key] = ! empty($field['required']) ? ['required', 'image', 'mimes:jpg,jpeg,png,webp', 'max:5120'] : ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:5120'];
                 $passportPhotoFields[] = $field;
                 continue;
@@ -154,7 +162,7 @@ class TorSigningController extends Controller
             };
         }
 
-        $values = $rules === [] ? [] : ($request->validate($rules)['signer_fields'] ?? []);
+        $values = $rules === [] ? [] : ($request->validate($rules, $messages, $attributes)['signer_fields'] ?? []);
         foreach ($bankFields as $field) {
             $value = $values[$field['handle']] ?? [];
             if (blank($value['bank_code'] ?? null) && blank($value['account_number'] ?? null)) {

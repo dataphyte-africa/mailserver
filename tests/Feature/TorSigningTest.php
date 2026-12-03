@@ -367,6 +367,21 @@ class TorSigningTest extends TestCase
             'token' => str_repeat('p', 80),
         ]);
 
+        $this->from(route('tor.public.show', $invitation->token))->post(route('tor.public.sign', $invitation->token), [
+            'agree' => '1', 'full_name' => 'Photo Signer', 'signature_method' => 'type',
+        ])->assertSessionHasErrors([
+            'signer_fields.passport_photo' => 'Please take or upload a photo for “Passport photo”, then select “Use this photo” before completing signing.',
+        ]);
+        $this->view('tor.public.sign', [
+            'invitation' => $invitation->load('flow.organisation'),
+            'signingUnavailableMessage' => null,
+            'errors' => (new \Illuminate\Support\ViewErrorBag)->put('default', new \Illuminate\Support\MessageBag([
+                'signer_fields.passport_photo' => ['Please take or upload a photo for “Passport photo”, then select “Use this photo” before completing signing.'],
+            ])),
+        ])
+            ->assertSee('Please take or upload a photo for')
+            ->assertDontSee('The signer fields.passport photo field is required.');
+
         $this->post(route('tor.public.sign', $invitation->token), [
             'agree' => '1',
             'full_name' => 'Photo Signer',
