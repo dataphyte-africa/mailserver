@@ -278,48 +278,30 @@ class GroupController extends Controller
             'source' => 'required|string|max:255',
             'permission_confirmed' => 'accepted',
         ]);
-        $handle = fopen($data['csv_file']->getRealPath(), 'r');
+        $handle = fopen($data['csv_file']->getRealPath(), 'rb');
         abort_unless($handle !== false, 422, 'The CSV file could not be opened.');
         try {
             $headers = array_map(fn ($header) => strtolower(trim((string) $header)), fgetcsv($handle) ?: []);
-            if (! in_array('email', $headers, true)) {
-                throw ValidationException::withMessages(['csv_file' => 'CSV must include an email header.']);
+            $headers[0] = preg_replace('/^\xEF\xBB\xBF/', '', $headers[0] ?? '');
+            if (! in_array('email', $headers, true) || count($headers) !== count(array_unique($headers))) {
+                throw ValidationException::withMessages(['csv_file' => 'CSV needs an email column and unique column names.']);
             }
-            $rowCount = 0;
-            while (fgetcsv($handle) !== false) {
-                if (++$rowCount > 2000) {
-                    throw ValidationException::withMessages(['csv_file' => 'Import is limited to 2,000 rows at a time.']);
-                }
-            }
-            rewind($handle);
-            fgetcsv($handle);
-            $added = 0;
-            $skipped = 0;
-            DB::transaction(function () use ($handle, $headers, $group, $data, $engagement, &$added, &$skipped): void {
-                while (($values = fgetcsv($handle)) !== false) {
-                    $row = array_combine($headers, array_pad(array_slice($values, 0, count($headers)), count($headers), ''));
-                    $email = strtolower(trim((string) ($row['email'] ?? '')));
-                    if (! filter_var($email, FILTER_VALIDATE_EMAIL)) {
-                        $skipped++;
-                        continue;
-                    }
-                    try {
-                        $this->enrollPrivateMember($group, [
-                            'email' => $email,
-                            'first_name' => trim((string) ($row['first_name'] ?? '')),
-                            'last_name' => trim((string) ($row['last_name'] ?? '')),
-                            'source' => $data['source'],
-                        ], $engagement) ? $added++ : $skipped++;
-                    } catch (ValidationException) {
-                        $skipped++;
-                    }
-                }
-            });
+            $offset = ftell($handle);
         } finally {
             fclose($handle);
         }
+        $importId = (string) Str::uuid();
+        $path = $data['csv_file']->storeAs('newsletter-imports', "{$importId}.csv", 'local');
+        if ($path === false) {
+            throw ValidationException::withMessages(['csv_file' => 'The CSV file could not be stored.']);
+        }
+        \Illuminate\Support\Facades\Cache::put(\App\Jobs\Newsletter\ProcessSubscriberCsvImport::cacheKey($importId), [
+            'user_id' => (string) $request->user()->id(),
+            'status' => 'queued', 'processed' => 0, 'imported' => 0, 'skipped' => 0, 'errors' => [],
+        ], now()->addDays(7));
+        \App\Jobs\Newsletter\ProcessSubscriberCsvImport::dispatch($importId, $path, $headers, $offset, [], [], (int) $group->id, $data['source']);
 
-        return back()->with('success', "Import complete: {$added} added, {$skipped} skipped (including duplicates and opt-outs).");
+        return redirect()->route('statamic.cp.newsletter.subscribers.import.status', $importId);
     }
 
     public function removeMember(Request $request, SubscriberGroup $group, Subscriber $member, CpOperatorScope $scope, GroupEngagementService $engagement)
@@ -338,35 +320,7 @@ class GroupController extends Controller
 
     private function enrollPrivateMember(SubscriberGroup $group, array $data, GroupEngagementService $engagement): bool
     {
-        [$subscriber, $added] = DB::transaction(function () use ($group, $data): array {
-            $subscriber = Subscriber::query()->firstOrCreate(
-                ['email' => strtolower(trim($data['email']))],
-                ['first_name' => $data['first_name'] ?? null, 'last_name' => $data['last_name'] ?? null, 'status' => 'active'],
-            );
-            if (in_array($subscriber->status, ['unsubscribed', 'bounced', 'complained', 'erased'], true)) {
-                throw ValidationException::withMessages(['email' => 'This address is unsubscribed or suppressed and cannot be added.']);
-            }
-            if (app(OrganisationMailOptOut::class)->has((int) $group->organisation_id, (int) $subscriber->getKey())) {
-                throw ValidationException::withMessages(['email' => 'This address opted out of this organisation.']);
-            }
-            $members = $group->subGroups()->where('slug', 'members')->where('purpose', 'preference')->firstOrFail();
-            $existing = $subscriber->allSubGroups()->whereKey($members->getKey())->first();
-            if ($existing !== null && $existing->pivot->unsubscribed_at !== null) {
-                throw ValidationException::withMessages(['email' => 'This address previously left this private audience.']);
-            }
-            if ($existing === null) {
-                $subscriber->allSubGroups()->attach($members->getKey(), [
-                    'subscribed_at' => now(), 'private_source' => $data['source'],
-                ]);
-            }
-
-            return [$subscriber, $existing === null];
-        });
-        if ($added) {
-            $engagement->sync($subscriber, $group);
-        }
-
-        return $added;
+        return app(\App\Services\Newsletter\PrivateAudienceEnrollment::class)->enroll($group, $data, $engagement);
     }
 
     public function archive(

@@ -68,15 +68,16 @@ class PrivateNewsletterAudienceTest extends TestCase
             'csv_file' => UploadedFile::fake()->createWithContent('members.csv', "email,first_name,last_name\nnew@example.test,New,Reader\nleft@example.test,Former,Reader\n"),
             'source' => 'Conference registration',
             'permission_confirmed' => '1',
-        ])->assertRedirect()->assertSessionHas('success', 'Import complete: 1 added, 1 skipped (including duplicates and opt-outs).');
+        ])->assertRedirect();
 
         $new = Subscriber::query()->where('email', 'new@example.test')->firstOrFail();
         $this->assertTrue($new->subGroups()->whereKey($members->id)->exists());
         $this->assertFalse($optedOut->subGroups()->whereKey($members->id)->exists());
     }
 
-    public function test_oversized_private_csv_import_does_not_partially_add_members(): void
+    public function test_private_csv_above_two_thousand_rows_is_queued_in_batches(): void
     {
+        \Illuminate\Support\Facades\Queue::fake();
         $this->actingAs(StatamicUser::findByEmail('admin@mailserver.test'), config('statamic.users.guards.cp', 'web'));
         $this->withoutMiddleware(\Statamic\Http\Middleware\CP\CountUsers::class);
         [$organisation] = $this->organisationAndTemplate();
@@ -91,9 +92,17 @@ class PrivateNewsletterAudienceTest extends TestCase
             'csv_file' => UploadedFile::fake()->createWithContent('members.csv', $rows),
             'source' => 'Conference registration',
             'permission_confirmed' => '1',
-        ])->assertSessionHasErrors('csv_file');
+        ])->assertRedirect()->assertSessionHasNoErrors();
 
-        $this->assertSame(0, Subscriber::query()->where('email', 'reader1@example.test')->count());
+        \Illuminate\Support\Facades\Queue::assertPushed(\App\Jobs\Newsletter\ProcessSubscriberCsvImport::class);
+        $job = \Illuminate\Support\Facades\Queue::pushed(\App\Jobs\Newsletter\ProcessSubscriberCsvImport::class)->first();
+        $job->handle(app(\App\Services\Newsletter\SubscriberEngagementService::class), app(\App\Services\Newsletter\GroupEngagementService::class));
+        $progress = \Illuminate\Support\Facades\Cache::get(\App\Jobs\Newsletter\ProcessSubscriberCsvImport::cacheKey($job->importId));
+        $this->assertSame(50, $progress['processed']);
+        $this->assertSame(50, $progress['imported']);
+        \Illuminate\Support\Facades\Queue::assertPushed(\App\Jobs\Newsletter\ProcessSubscriberCsvImport::class, 2);
+
+        $this->assertSame(1, Subscriber::query()->where('email', 'reader1@example.test')->count());
     }
 
     public function test_queued_private_send_is_skipped_after_member_leaves(): void

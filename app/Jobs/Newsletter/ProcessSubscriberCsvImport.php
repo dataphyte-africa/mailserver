@@ -34,6 +34,8 @@ class ProcessSubscriberCsvImport implements ShouldQueue
         public readonly int $offset,
         public readonly array $defaultSubGroupIds,
         public readonly array $allowedSubGroupIds,
+        public readonly ?int $privateGroupId = null,
+        public readonly ?string $permissionSource = null,
     ) {
         $this->onQueue('default');
     }
@@ -83,6 +85,25 @@ class ProcessSubscriberCsvImport implements ShouldQueue
                 if (! filter_var($email, FILTER_VALIDATE_EMAIL)) {
                     $this->skip($result, "Row {$row}: Invalid email");
 
+                    continue;
+                }
+
+                if ($this->privateGroupId !== null) {
+                    $group = \App\Models\SubscriberGroup::findOrFail($this->privateGroupId);
+                    if (! $group->isPrivateAudience() || $group->isArchived()) {
+                        throw new \RuntimeException('The private audience is no longer available for import.');
+                    }
+                    try {
+                        $added = app(\App\Services\Newsletter\PrivateAudienceEnrollment::class)->enroll($group, [
+                            'email' => $email,
+                            'first_name' => trim((string) ($rowData['first_name'] ?? '')),
+                            'last_name' => trim((string) ($rowData['last_name'] ?? '')),
+                            'source' => $this->permissionSource,
+                        ], $groupEngagement);
+                        $added ? $result['imported']++ : $result['skipped']++;
+                    } catch (\Illuminate\Validation\ValidationException) {
+                        $this->skip($result, "Row {$row}: Address already opted out or is suppressed");
+                    }
                     continue;
                 }
 
@@ -142,7 +163,7 @@ class ProcessSubscriberCsvImport implements ShouldQueue
         if ($complete) {
             Storage::disk('local')->delete($this->path);
         } else {
-            self::dispatch($this->importId, $this->path, $this->headers, $nextOffset, $this->defaultSubGroupIds, $this->allowedSubGroupIds);
+            self::dispatch($this->importId, $this->path, $this->headers, $nextOffset, $this->defaultSubGroupIds, $this->allowedSubGroupIds, $this->privateGroupId, $this->permissionSource);
         }
     }
 

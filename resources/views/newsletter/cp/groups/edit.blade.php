@@ -24,6 +24,15 @@
         .audience-detail-ratings { display:flex; flex-wrap:wrap; gap:.45rem; }
         .audience-detail-rating { background:#edf3fa; border:1px solid #d9e4f1; border-radius:999px; color:#263c59; font-size:.8rem; padding:.4rem .65rem; }
         .audience-detail-rating strong { margin-left:.35rem; }
+        .audience-edit-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:1.25rem; align-items:start; }
+        .audience-edit-grid > div { background:white; border:1px solid var(--audience-line); border-radius:12px; padding:1.25rem; }
+        .audience-edit-grid h2 { font-size:1.1rem; font-weight:700; margin-bottom:1rem; }
+        .audience-edit-grid form { display:flex; flex-direction:column; gap:1rem; }
+        .audience-edit-grid label { display:block; color:var(--audience-ink); font-size:.875rem; font-weight:600; }
+        .audience-edit-grid input:not([type=checkbox]):not([type=hidden]), .audience-edit-grid textarea { display:block; width:100%; border:1px solid #acbdd5; border-radius:7px; padding:.65rem .75rem; margin-top:.4rem; background:#fff; color:var(--audience-ink); }
+        .audience-edit-grid button { align-self:flex-start; background:#17233b; color:white; border-radius:7px; padding:.65rem 1.1rem; font-weight:600; }
+        .audience-edit-grid input:focus, .audience-edit-grid textarea:focus { outline:2px solid #4e76b3; outline-offset:2px; }
+        @media(max-width:850px) { .audience-edit-grid { grid-template-columns:1fr; } }
         @media(max-width:700px) { .audience-detail-grid { grid-template-columns:1fr; } .audience-detail-head { align-items:start; flex-direction:column; } }
     </style>
     @endpush
@@ -77,7 +86,7 @@
         </div>
     </section>
 
-    <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+    <div class="audience-edit-grid">
 
         {{-- Edit group --}}
         <div>
@@ -134,11 +143,11 @@
             <h2 class="font-semibold mb-3">Import members</h2>
             <form method="POST" action="{{ cp_route('newsletter.groups.members.import', $group) }}" enctype="multipart/form-data" class="card p-5 space-y-4">
                 @csrf
-                <p class="text-sm text-gray-500">CSV headers: email, first_name, last_name. Maximum 2,000 rows. Existing opt-outs are skipped.</p>
+                <p class="text-sm text-gray-500">CSV headers: email, first_name, last_name. No row limit. Upload up to 10 MB; members are processed in background batches of 50. Existing opt-outs are skipped.</p>
                 <input type="file" name="csv_file" accept=".csv,.txt" required>
                 <label class="publish-field-label">Permission source <input type="text" name="source" class="input-text w-full" required></label>
                 <label class="text-sm"><input type="checkbox" name="permission_confirmed" value="1" required> I confirm these addresses may receive email from this organisation.</label>
-                <button class="btn-primary" type="submit">Import CSV</button>
+                <button class="btn-primary" type="submit">Queue CSV import</button>
             </form>
         </div>
         @endif
