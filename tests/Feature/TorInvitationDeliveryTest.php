@@ -20,6 +20,13 @@ class TorInvitationDeliveryTest extends TestCase
         $flow = TorFlow::create(['organisation_id' => $organisation->id, 'title' => 'Delivery TOR', 'content_html' => '<p>Terms.</p>', 'status' => 'active']);
         $invitation = TorInvitation::create(['tor_flow_id' => $flow->id, 'email' => 'delivery@example.test', 'expected_name' => 'Test Signer', 'token' => str_repeat('d', 80), 'status' => 'queued']);
         $this->assertNull($invitation->sent_at);
+        $this->assertSame('Please sign: Delivery TOR', (new TorInvitationMail($invitation))->envelope()->subject);
+        $flow->update(['email_copy' => ['invitation_subject' => 'Confirm your selection as an observer']]);
+        $invitation->unsetRelation('flow');
+        $this->assertSame('Confirm your selection as an observer', (new TorInvitationMail($invitation))->envelope()->subject);
+        $flow->update(['email_copy' => ['invitation_subject' => '   ']]);
+        $invitation->unsetRelation('flow');
+        $this->assertSame('Please sign: Delivery TOR', (new TorInvitationMail($invitation))->envelope()->subject);
         Mail::mailer('array')->to($invitation->email)->send(new TorInvitationMail($invitation));
         $this->assertSame('sent', $invitation->fresh()->status);
         $this->assertNotNull($invitation->fresh()->sent_at);

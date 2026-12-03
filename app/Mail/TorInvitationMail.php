@@ -40,7 +40,9 @@ class TorInvitationMail extends Mailable
     {
         $o = $this->invitation->flow->organisation;
 
-        return new Envelope(from: new Address(config('mail.from.address'), $o->default_from_name ?: $o->name), subject: 'Please sign: '.$this->invitation->flow->title);
+        $subject = trim($this->invitation->flow->email_copy['invitation_subject'] ?? '');
+
+        return new Envelope(from: new Address(config('mail.from.address'), $o->default_from_name ?: $o->name), subject: $subject !== '' ? $subject : 'Please sign: '.$this->invitation->flow->title);
     }
 
     public function content(): Content

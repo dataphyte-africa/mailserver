@@ -60,7 +60,7 @@ class TorSigningController extends Controller
         $data = $request->validate([
             'agree' => ['accepted'],
             'full_name' => ['required', 'string', 'max:255'],
-            'signature_method' => ['required', 'in:snap,draw,type'],
+            'signature_method' => ['required', \Illuminate\Validation\Rule::in($invitation->flow->allowedSignatureMethods())],
             'signature_drawn' => ['nullable', 'string', 'max:200000'],
             'signature_upload' => ['nullable', 'image', 'max:5120'],
             'location_consent' => $requireLocation ? ['required', 'accepted'] : ($collectLocation ? ['sometimes', 'accepted'] : ['nullable']),

@@ -8,6 +8,23 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class TorFlow extends Model
 {
+    public function allowedSignatureMethods(): array
+    {
+        $methods = $this->signature_methods;
+
+        return $methods === null ? ['snap', 'draw', 'type'] : array_values(array_intersect(['snap', 'draw', 'type'], $methods));
+    }
+
+    public function getSignatureMethodsAttribute($value): ?array
+    {
+        return $value === null ? null : (is_array($value) ? $value : json_decode($value, true));
+    }
+
+    public function setSignatureMethodsAttribute($value): void
+    {
+        $this->attributes['signature_methods'] = $value === null ? null : json_encode($value);
+    }
+
     protected $fillable = ['organisation_id', 'title', 'content_html', 'content_bard', 'internal_recipients', 'email_copy', 'signer_fields', 'invitation_columns', 'status', 'activated_at', 'signing_opens_at', 'signing_deadline', 'collect_signer_location', 'require_signer_location'];
 
     protected $casts = ['content_bard' => 'array', 'internal_recipients' => 'array', 'email_copy' => 'array', 'signer_fields' => 'array', 'invitation_columns' => 'array', 'activated_at' => 'datetime', 'signing_opens_at' => 'datetime', 'signing_deadline' => 'datetime', 'collect_signer_location' => 'boolean', 'require_signer_location' => 'boolean'];

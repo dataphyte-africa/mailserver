@@ -63,7 +63,11 @@ class TorFlowController
         abort_unless(in_array((int) $data['organisation_id'], app(CpOperatorScope::class)->organisationIds($request->user()), true), 403);
         $recipients = collect(preg_split('/[\s,;]+/', $data['internal_recipients'] ?? ''))->filter()->map(fn ($email) => strtolower($email))->filter(fn ($email) => filter_var($email, FILTER_VALIDATE_EMAIL))->values()->all();
         $sections = $this->normaliseSignerSections($data['signer_fields'] ?? []);
+        $signatureMethods = $this->signatureMethods($data);
         $flow = TorFlow::create(['organisation_id' => $data['organisation_id'], 'title' => $data['title'], 'content_html' => $data['content_html'], 'content_bard' => null, 'internal_recipients' => $recipients, 'email_copy' => $this->emailCopy($data), 'signer_fields' => $sections, 'invitation_columns' => $this->normaliseInvitationColumns($data['invitation_columns'] ?? []), 'status' => ! empty($data['activate']) ? 'active' : 'draft', 'activated_at' => ! empty($data['activate']) ? now() : null, 'signing_opens_at' => $this->signingDate($data, 'signing_opens_at'), 'signing_deadline' => $this->signingDate($data, 'signing_deadline'), 'collect_signer_location' => ! empty($data['collect_signer_location']), 'require_signer_location' => ! empty($data['collect_signer_location']) && ! empty($data['require_signer_location'])]);
+
+        $flow->signature_methods = $signatureMethods;
+        $flow->save();
 
         if ($request->wantsJson()) {
             return response()->json(['redirect' => cp_route('tor-flows.show', $flow)]);
@@ -85,10 +89,12 @@ class TorFlowController
                 'title' => $torFlow->title,
                 'content_html' => $torFlow->content_html,
                 'signer_fields' => $torFlow->signerSections(),
+                'signature_methods' => $torFlow->allowedSignatureMethods(),
                 'invitation_columns' => $torFlow->invitation_columns ?? [],
                 'collect_signer_location' => $torFlow->collect_signer_location,
                 'require_signer_location' => $torFlow->require_signer_location,
                 'internal_recipients' => implode(', ', $torFlow->internal_recipients ?? []),
+                'invitation_email_subject' => $torFlow->email_copy['invitation_subject'] ?? '',
                 'invitation_email_copy' => $torFlow->email_copy['invitation'] ?? '',
                 'signer_completion_email_copy' => $torFlow->email_copy['signer_completion'] ?? '',
                 'organisation_completion_email_copy' => $torFlow->email_copy['organisation_completion'] ?? '',
@@ -108,11 +114,13 @@ class TorFlowController
         abort_unless(in_array((int) $data['organisation_id'], app(CpOperatorScope::class)->organisationIds($request->user()), true), 403);
         abort_if($torFlow->invitations()->exists() && (int) $data['organisation_id'] !== (int) $torFlow->organisation_id, 422, 'The company cannot change after signers have been imported.');
 
+        $signatureMethods = $this->signatureMethods($data);
         $recipients = collect(preg_split('/[\s,;]+/', $data['internal_recipients'] ?? ''))->filter()->map(fn ($email) => strtolower($email))->filter(fn ($email) => filter_var($email, FILTER_VALIDATE_EMAIL))->values()->all();
         $activate = $torFlow->status === 'draft' && ! empty($data['activate']);
         $opensAt = $this->signingDate($data, 'signing_opens_at');
         $deadline = $this->signingDate($data, 'signing_deadline');
         $reopen = $torFlow->status === 'closed' && ($deadline?->isFuture() ?? false);
+        $torFlow->signature_methods = $signatureMethods;
         $torFlow->update([
             'organisation_id' => $data['organisation_id'],
             'title' => $data['title'],
@@ -140,18 +148,18 @@ class TorFlowController
     {
         $this->allow($request, $torFlow);
         $torFlow->load('organisation');
-        $invitations = $torFlow->invitations()->latest()->get();
+        $table = app(\App\Services\Tor\TorInvitationTable::class)->data($torFlow, $request);
 
         return view('tor.cp.show', [
             'flow' => $torFlow,
-            'invitations' => $invitations,
+            ...$table,
             'stats' => [
-                'authorised' => $invitations->count(),
-                'delivered' => $invitations->whereNotNull('delivered_at')->count(),
-                'clicked' => $invitations->whereNotNull('clicked_at')->count(),
-                'signed' => $invitations->where('status', 'signed')->count(),
+                'authorised' => $table['invitations']->total(),
+                'delivered' => $torFlow->invitations()->whereNotNull('delivered_at')->count(),
+                'clicked' => $torFlow->invitations()->whereNotNull('clicked_at')->count(),
+                'signed' => $torFlow->invitations()->where('status', 'signed')->count(),
             ],
-            'pendingCount' => $invitations->where('status', 'pending')->count(),
+            'pendingCount' => $torFlow->invitations()->where('status', 'pending')->count(),
             'importStatus' => $this->importStatus($torFlow),
         ]);
     }
@@ -287,9 +295,20 @@ class TorFlowController
         abort_unless(in_array((int) $flow->organisation_id, app(CpOperatorScope::class)->organisationIds($request->user()), true), 403);
     }
 
+    private function signatureMethods(array $data): array
+    {
+        $validated = validator(['signature_methods' => $data['signature_methods'] ?? null], [
+            'signature_methods' => ['required', 'array', 'min:1'],
+            'signature_methods.*' => ['required', 'in:snap,draw,type'],
+        ])->validate();
+
+        return array_values(array_unique($validated['signature_methods']));
+    }
+
     private function emailCopy(array $data): array
     {
         return collect([
+            'invitation_subject' => trim($data['invitation_email_subject'] ?? ''),
             'invitation' => $data['invitation_email_copy'] ?? null,
             'signer_completion' => $data['signer_completion_email_copy'] ?? null,
             'organisation_completion' => $data['organisation_completion_email_copy'] ?? null,
