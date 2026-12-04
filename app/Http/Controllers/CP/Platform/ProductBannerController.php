@@ -31,7 +31,12 @@ class ProductBannerController
         $validated = $request->validate([
             'banner' => ['nullable', 'image', 'mimes:png,jpg,jpeg,webp,gif', 'max:150'],
             'remove_banner' => ['nullable', 'boolean'],
+            'past_newsletters_url' => ['nullable', 'url', 'starts_with:https://', 'max:2048'],
         ]);
+
+        if (array_key_exists('past_newsletters_url', $validated)) {
+            $product->update(['past_newsletters_url' => $validated['past_newsletters_url']]);
+        }
 
         if ($request->hasFile('banner')) {
             $oldPath = $product->banner_path;

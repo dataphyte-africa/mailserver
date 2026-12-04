@@ -81,7 +81,7 @@ class NewsletterMailable extends Mailable
             : 'emails.partials.' . str_replace('_', '-', $collectionKey) . '.footer';
         $collectionConfig = config("newsletter.collections.{$collection}", []);
         $collectionLogo  = $this->resolveAssetUrl($settings["{$collectionKey}_logo"] ?? null)
-            ?: ($organisation?->logo_path ? url(Storage::disk('public')->url($organisation->logo_path)) : null);
+            ?: ($organisation?->logo_path ? app(NewsletterBanner::class)->availableUrl(url(Storage::disk('public')->url($organisation->logo_path))) : null);
         $headerColor     = $settings["{$collectionKey}_brand_color"]
                             ?? $organisation?->brand_primary_color
                             ?? config("newsletter.collections.{$collection}.brand_color", '#1a1a2e');
@@ -435,6 +435,7 @@ class NewsletterMailable extends Mailable
 
     private function normalizeAssetUrl(?string $url): ?string
     {
+        $url = app(NewsletterBanner::class)->availableUrl($url);
         if (! $url) {
             return null;
         }

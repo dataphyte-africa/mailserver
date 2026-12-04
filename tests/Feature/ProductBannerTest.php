@@ -31,6 +31,17 @@ class ProductBannerTest extends TestCase
         $this->actingAs($admin, config('statamic.users.guards.cp', 'web'));
 
         $this->get(cp_route('product-banners.index'))->assertOk()->assertSee($product->name);
+        $this->put(cp_route('product-banners.update', $product), [
+            'past_newsletters_url' => 'https://example.org/archive',
+        ])->assertRedirect();
+        $this->assertSame('https://example.org/archive', $product->fresh()->past_newsletters_url);
+        $this->put(cp_route('product-banners.update', $product), [
+            'past_newsletters_url' => 'javascript:alert(1)',
+        ])->assertSessionHasErrors('past_newsletters_url');
+        $this->put(cp_route('product-banners.update', $product), [
+            'past_newsletters_url' => '',
+        ])->assertRedirect();
+        $this->assertNull($product->fresh()->past_newsletters_url);
         $this->getJson(cp_route('product-banners.default', [
             'collection' => 'insight_newsletters', 'blueprint' => 'marina_maitama',
         ]))->assertOk()->assertJsonPath('source', 'organisation');

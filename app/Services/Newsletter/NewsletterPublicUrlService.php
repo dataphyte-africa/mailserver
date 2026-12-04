@@ -51,6 +51,12 @@ class NewsletterPublicUrlService
 
     public function archiveUrl(Campaign $campaign): string
     {
+        $customUrl = trim((string) $campaign->product?->past_newsletters_url);
+        if ($customUrl !== '' && filter_var($customUrl, FILTER_VALIDATE_URL)
+            && parse_url($customUrl, PHP_URL_SCHEME) === 'https') {
+            return $customUrl;
+        }
+
         $path = route('newsletter.archive.index', [
             'organisation' => $campaign->organisation_id,
             'collection' => $campaign->collection,

@@ -15,6 +15,40 @@ use Tests\TestCase;
 
 class OrganisationEmailBrandingTest extends TestCase
 {
+    public function test_product_can_override_past_newsletters_link_and_clear_it(): void
+    {
+        $product = new Product(['past_newsletters_url' => 'https://example.org/newsletters']);
+        $campaign = new Campaign(['organisation_id' => 42, 'collection' => 'foundation_newsletters']);
+        $campaign->setRelation('product', $product);
+        $urls = app(\App\Services\Newsletter\NewsletterPublicUrlService::class);
+        $this->assertSame('https://example.org/newsletters', $urls->archiveUrl($campaign));
+        $product->past_newsletters_url = null;
+        $fallback = $urls->archiveUrl($campaign);
+        $this->assertStringContainsString('/newsletter-archive/42/foundation_newsletters', $fallback);
+        $product->past_newsletters_url = 'javascript:alert(1)';
+        $this->assertSame($fallback, $urls->archiveUrl($campaign));
+    }
+
+    public function test_missing_legacy_banner_falls_back_to_uploaded_product_banner(): void
+    {
+        $banners = app(NewsletterBanner::class);
+        $product = new Product(['banner_path' => 'product-branding/1/banner.png']);
+        $url = $banners->imageUrl(url('/storage/missing-legacy-banner.gif'))
+            ?: $banners->defaultUrl($product, null);
+        $this->assertStringContainsString('/storage/product-branding/1/banner.png?v=', $url);
+        $this->assertNull($banners->availableUrl(url('/storage/missing-legacy-banner.gif')));
+        $this->assertSame('https://external.example/banner.png', $banners->availableUrl('https://external.example/banner.png'));
+    }
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        \Illuminate\Support\Facades\Storage::fake('public');
+        foreach (['organisation-branding/1/logo.png','organisation-branding/1/banner.png','product-branding/1/banner.png','organisation-branding/foundation/banner.png','product-branding/bytes/banner.png','product-branding/update/banner.png'] as $path) {
+            \Illuminate\Support\Facades\Storage::disk('public')->put($path, 'image-fixture');
+        }
+    }
+
     public function test_campaign_uses_organisation_profile_as_email_branding_fallback(): void
     {
         $organisation = Organisation::query()->create([
@@ -45,8 +79,8 @@ class OrganisationEmailBrandingTest extends TestCase
 
         $with = (new NewsletterMailable($campaign, $subscriber, 'demo'))->content()->with;
 
-        $this->assertStringEndsWith('/storage/organisation-branding/1/logo.png', $with['collectionLogo']);
-        $this->assertStringEndsWith('/storage/organisation-branding/1/banner.png', $with['heroImageUrl']);
+        $this->assertStringContainsString('/storage/organisation-branding/1/logo.png?v=', $with['collectionLogo']);
+        $this->assertStringContainsString('/storage/organisation-branding/1/banner.png?v=', $with['heroImageUrl']);
         $this->assertSame('#123456', $with['headerColor']);
         $this->assertSame('https://insight.example.test', $with['footerConfig']['website_url']);
         $this->assertSame('https://linkedin.example.test/insight', $with['footerConfig']['social_links']['linkedin']);
@@ -71,11 +105,11 @@ class OrganisationEmailBrandingTest extends TestCase
         $subscriber = Subscriber::factory()->create();
 
         $with = (new NewsletterMailable($campaign, $subscriber, 'demo'))->content()->with;
-        $this->assertStringEndsWith('/storage/product-branding/1/banner.png', $with['heroImageUrl']);
+        $this->assertStringContainsString('/storage/product-branding/1/banner.png?v=', $with['heroImageUrl']);
 
         $product->update(['banner_path' => null]);
         $with = (new NewsletterMailable($campaign->fresh(), $subscriber, 'demo'))->content()->with;
-        $this->assertStringEndsWith('/storage/organisation-branding/1/banner.png', $with['heroImageUrl']);
+        $this->assertStringContainsString('/storage/organisation-branding/1/banner.png?v=', $with['heroImageUrl']);
     }
 
     public function test_hero_image_link_only_accepts_https_urls(): void
@@ -219,10 +253,10 @@ class OrganisationEmailBrandingTest extends TestCase
 
         $campaign->update(['entry_id' => null]);
         $fallback = (new NewsletterMailable($campaign->fresh(), Subscriber::factory()->create(), 'fallback'))->content()->with;
-        $this->assertStringEndsWith('/storage/product-branding/bytes/banner.png', $fallback['heroImageUrl']);
+        $this->assertStringContainsString('/storage/product-branding/bytes/banner.png?v=', $fallback['heroImageUrl']);
         $product->update(['banner_path' => null]);
         $organisationFallback = (new NewsletterMailable($campaign->fresh(), Subscriber::factory()->create(), 'organisation-fallback'))->content()->with;
-        $this->assertStringEndsWith('/storage/organisation-branding/foundation/banner.png', $organisationFallback['heroImageUrl']);
+        $this->assertStringContainsString('/storage/organisation-branding/foundation/banner.png?v=', $organisationFallback['heroImageUrl']);
     }
 
     public function test_foundation_update_uses_its_own_template_and_product_customisation(): void
@@ -264,18 +298,18 @@ class OrganisationEmailBrandingTest extends TestCase
         $this->assertSame('emails.foundation.weekly', $content->view);
         $this->assertSame('Foundation Update', $content->with['productName']);
         $this->assertSame('Foundation Editorial Team', $content->with['author']);
-        $this->assertStringEndsWith('/storage/product-branding/update/banner.png', $content->with['heroImageUrl']);
+        $this->assertStringContainsString('/storage/product-branding/update/banner.png?v=', $content->with['heroImageUrl']);
         $this->assertSame('https://example.org/foundation', $content->with['heroImageLinkUrl']);
         $this->assertSame('https://example.org/update', $content->with['ctaUrl']);
         $this->assertStringContainsString('Read the update', $mail->render());
-        $this->assertStringContainsString('View in browser', $mail->render());
-        $this->assertStringContainsString('Past newsletters', $mail->render());
+        $this->assertStringNotContainsString('View in browser', $mail->render());
+        $this->assertStringNotContainsString('Past newsletters', $mail->render());
 
         $this->actingAs(\Statamic\Facades\User::findByEmail('admin@mailserver.test'), config('statamic.users.guards.cp', 'web'));
         $this->withoutMiddleware(\Statamic\Http\Middleware\CP\CountUsers::class);
         $this->get(cp_route('newsletter.campaigns.preview', $campaign))
             ->assertOk()
-            ->assertSee('Foundation Editorial Team')
+            ->assertDontSee('Foundation Editorial Team')
             ->assertSee('Product:')
             ->assertSee('Foundation Update')
             ->assertDontSee('Template: <code', false);

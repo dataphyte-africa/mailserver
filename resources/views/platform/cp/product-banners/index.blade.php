@@ -19,7 +19,7 @@
             @csrf @method('PUT')
             <div class="organisation-profile-form-heading">
                 <div><span>{{ $product->organisation?->name }}</span><h2>{{ $product->name }}</h2></div>
-                <button type="submit">Save banner</button>
+                <button type="submit">Save settings</button>
             </div>
             @php($effectivePath = $product->banner_path ?: $product->organisation?->banner_path)
             @if($effectivePath)
@@ -32,6 +32,9 @@
             @endif
             <label>Replace product banner <small>PNG, JPG, WebP or GIF, up to 150 KB</small>
                 <input name="banner" type="file" accept="image/png,image/jpeg,image/webp,image/gif">
+            </label>
+            <label>Past newsletters URL <small>Optional. Leave empty to use this product's existing newsletter archive.</small>
+                <input name="past_newsletters_url" type="url" maxlength="2048" placeholder="https://example.org/newsletters" value="{{ old('past_newsletters_url', $product->past_newsletters_url) }}">
             </label>
             @if($product->banner_path)
                 <label class="product-banner-remove"><input name="remove_banner" type="checkbox" value="1"> Remove product banner and use the organisation default</label>

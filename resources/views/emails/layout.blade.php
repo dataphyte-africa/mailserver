@@ -61,7 +61,7 @@
                        class="email-container"
                        style="margin:0 auto;background-color:#fffdf9;overflow:hidden;">
 
-                    @if(!empty($browserUrl) || !empty($archiveUrl))
+                    @if(empty($hideArchiveLinks) && (!empty($browserUrl) || !empty($archiveUrl)))
                         <tr>
                             <td style="padding:12px 24px;text-align:center;font-family:'Helvetica Neue',Helvetica,Arial,sans-serif;font-size:12px;line-height:1.5;background-color:#f6f2eb;">
                                 @if(!empty($browserUrl))

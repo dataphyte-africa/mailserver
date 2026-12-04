@@ -597,7 +597,7 @@ class CampaignController extends Controller
         $footerPartial   = 'emails.partials.' . str_replace('_', '-', $collectionKey) . '.footer';
         $collectionConfig = config("newsletter.collections.{$collection}", []);
         $collectionLogo  = $this->campaignAssetUrl($settings["{$collectionKey}_logo"] ?? null)
-            ?: ($organisation?->logo_path ? url(\Illuminate\Support\Facades\Storage::disk('public')->url($organisation->logo_path)) : null);
+            ?: ($organisation?->logo_path ? app(\App\Services\Newsletter\NewsletterBanner::class)->availableUrl(url(\Illuminate\Support\Facades\Storage::disk('public')->url($organisation->logo_path))) : null);
         $headerColor     = $settings["{$collectionKey}_brand_color"]
                             ?? $organisation?->brand_primary_color
                             ?? config("newsletter.collections.{$collection}.brand_color", '#1a1a2e');
@@ -1054,6 +1054,7 @@ class CampaignController extends Controller
 
     private function normalizeAssetUrl(?string $url): ?string
     {
+        $url = app(\App\Services\Newsletter\NewsletterBanner::class)->availableUrl($url);
         if (! $url) {
             return null;
         }
