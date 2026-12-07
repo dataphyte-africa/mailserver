@@ -47,6 +47,9 @@ class TorInvitationTable
         if (! is_string($sort) || (! isset($columns[$sort]) && ! in_array($sort, ['created_at', 'action'], true))) $sort = 'created_at';
         $direction = $request->input('direction') === 'asc' ? 'asc' : 'desc';
         $query = $flow->invitations();
+        $filter = in_array($request->input('filter'), ['unsigned', 'signed'], true) ? $request->input('filter') : 'all';
+        if ($filter === 'unsigned') $query->whereNotIn('status', ['signed', 'revoked'])->whereNull('signed_at');
+        if ($filter === 'signed') $query->where('status', 'signed');
         if ($sort === 'action') {
             $query->orderByRaw("CASE WHEN status = 'signed' THEN 1 ELSE 0 END ".$direction);
         } else {
@@ -54,7 +57,7 @@ class TorInvitationTable
         }
         $invitations = $query->orderBy('id')->paginate(50)->withQueryString();
 
-        return compact('columns', 'visible', 'sort', 'direction', 'invitations');
+        return compact('columns', 'visible', 'sort', 'direction', 'invitations', 'filter');
     }
 
     public function value(TorInvitation $invitation, array $column): string

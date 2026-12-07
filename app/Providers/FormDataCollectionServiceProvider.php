@@ -93,6 +93,7 @@ class FormDataCollectionServiceProvider extends ServiceProvider
                 \Route::post('/{torFlow}/import', [TorFlowController::class, 'import'])->name('import');
                 \Route::post('/{torFlow}/signers', [TorFlowController::class, 'addSigner'])->name('signers.store');
                 \Route::post('/{torFlow}/send', [TorFlowController::class, 'send'])->name('send');
+                \Route::post('/{torFlow}/reminders', [TorFlowController::class, 'bulkResend'])->name('reminders');
                 \Route::post('/{torFlow}/signer-register', [TorFlowController::class, 'sendRegister'])->name('signer-register');
                 \Route::get('/{torFlow}/signer-register/download', [TorFlowController::class, 'downloadRegister'])->name('signer-register.download');
             });

@@ -154,7 +154,7 @@ class TorFlowController
             'flow' => $torFlow,
             ...$table,
             'stats' => [
-                'authorised' => $table['invitations']->total(),
+                'authorised' => $torFlow->invitations()->count(),
                 'delivered' => $torFlow->invitations()->whereNotNull('delivered_at')->count(),
                 'clicked' => $torFlow->invitations()->whereNotNull('clicked_at')->count(),
                 'signed' => $torFlow->invitations()->where('status', 'signed')->count(),
@@ -263,6 +263,26 @@ class TorFlowController
         });
 
         return back()->with('success', $count.' invitation(s) sent.');
+    }
+
+    public function bulkResend(Request $request, TorFlow $torFlow): RedirectResponse
+    {
+        $this->allow($request, $torFlow);
+        abort_unless($torFlow->canInviteSigners(), 422, 'Extend the signing close date before sending reminders.');
+        $data = $request->validate([
+            'selection' => ['required', 'in:selected,all_unsigned'],
+            'invitations' => ['required_if:selection,selected', 'array', 'max:50'],
+            'invitations.*' => ['integer', 'distinct'],
+        ]);
+        $ids = $data['selection'] === 'selected' ? ($data['invitations'] ?? []) : null;
+        $query = $torFlow->invitations()->whereNotIn('status', ['signed', 'revoked', 'queued'])->whereNull('signed_at');
+        if ($ids !== null) $query->whereKey($ids);
+        $count = (clone $query)->count();
+        if ($count > 0) {
+            \App\Jobs\Tor\QueueTorInvitationReminders::dispatch($torFlow->id, (int) $query->max('id'), $ids);
+        }
+
+        return back()->with('success', $count.' unsigned signer reminder(s) requested for background sending. Signed, revoked and already queued invitations are skipped.');
     }
 
     public function sendRegister(Request $request, TorFlow $torFlow, TorSignerRegisterService $register): RedirectResponse

@@ -20,6 +20,8 @@ class TorInvitationMail extends Mailable
 
     public function send($mailer)
     {
+        $current = $this->invitation->fresh();
+        if (! $current || $current->signed_at !== null || in_array($current->status, ['signed', 'revoked'], true)) return null;
         $sent = parent::send($mailer);
         if ($sent) {
             $transactionId = $sent->getSymfonySentMessage()->getOriginalMessage()->getHeaders()
