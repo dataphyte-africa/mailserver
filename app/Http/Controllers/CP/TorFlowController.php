@@ -255,14 +255,14 @@ class TorFlowController
         } else {
             $query->where('status', 'pending');
         }
-        $count = 0;
-        $query->get()->each(function (TorInvitation $invitation) use (&$count): void {
-            Mail::to($invitation->email)->send(new TorInvitationMail($invitation));
-            $invitation->update(['status' => 'sent', 'sent_at' => now()]);
-            $count++;
-        });
+        $query->whereNotIn('status', ['signed', 'revoked', 'queued'])->whereNull('signed_at');
+        $count = (clone $query)->count();
+        if ($count > 0) {
+            $ids = (clone $query)->pluck('id')->all();
+            \App\Jobs\Tor\QueueTorInvitationReminders::dispatch($torFlow->id, (int) $query->max('id'), $ids);
+        }
 
-        return back()->with('success', $count.' invitation(s) sent.');
+        return back()->with('success', $count.' invitation(s) queued for background sending.');
     }
 
     public function bulkResend(Request $request, TorFlow $torFlow): RedirectResponse

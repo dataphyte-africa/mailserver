@@ -18,6 +18,21 @@ class TorInvitationRemindersTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_individual_resend_dispatches_work_without_sending_in_the_request(): void
+    {
+        Bus::fake();
+        Mail::fake();
+        $organisation = Organisation::create(['name' => 'Individual', 'slug' => 'individual', 'status' => 'active']);
+        $flow = TorFlow::create(['organisation_id' => $organisation->id, 'title' => 'One', 'content_html' => '<p>Terms.</p>', 'status' => 'active']);
+        $invitation = TorInvitation::create(['tor_flow_id' => $flow->id, 'email' => 'one@example.test', 'token' => str_repeat('i', 80), 'status' => 'sent']);
+        $this->mock(\App\Services\Platform\CpOperatorScope::class)->shouldReceive('organisationIds')->andReturn([$organisation->id]);
+        $request = Request::create('/', 'POST', ['invitation' => $invitation->id]);
+        app(\App\Http\Controllers\CP\TorFlowController::class)->send($request, $flow);
+        Bus::assertDispatched(QueueTorInvitationReminders::class, fn ($job) => $job->invitationIds === [$invitation->id]);
+        Mail::assertNothingSent();
+        Mail::assertNothingQueued();
+    }
+
     public function test_bulk_reminders_filter_unsigned_and_process_all_pages_in_batches(): void
     {
         Mail::fake();
