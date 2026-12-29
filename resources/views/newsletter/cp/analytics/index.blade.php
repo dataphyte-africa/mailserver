@@ -5,6 +5,8 @@
 <div class="analytics-cp-header">
     <h1 class="analytics-cp-title">Analytics</h1>
 
+    <a class="btn" href="{{ cp_route('newsletter.analytics.performance') }}">Organisation and product report</a>
+
     <form method="GET" class="analytics-cp-filters">
         <select name="collection" onchange="this.form.submit()" class="input-text analytics-cp-filter-control">
             <option value="">All Collections</option>

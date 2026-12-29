@@ -339,6 +339,7 @@ class NewsletterServiceProvider extends ServiceProvider
                 // Analytics
                 \Route::prefix('analytics')->name('analytics.')->group(function () {
                     \Route::get('/',                     [\App\Http\Controllers\CP\Newsletter\AnalyticsController::class, 'index'])->name('index');
+                    \Route::get('/performance', \App\Http\Controllers\CP\Newsletter\NewsletterPerformanceReportController::class)->name('performance');
                     \Route::get('/webhooks',             [\App\Http\Controllers\CP\Newsletter\AnalyticsController::class, 'webhooks'])->name('webhooks');
                     \Route::get('/campaign/{campaign}',  [\App\Http\Controllers\CP\Newsletter\AnalyticsController::class, 'campaign'])->name('campaign');
                     \Route::get('/campaign/{campaign}/status', [\App\Http\Controllers\CP\Newsletter\AnalyticsController::class, 'campaignStatus'])->name('campaign.status');

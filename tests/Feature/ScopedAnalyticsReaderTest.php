@@ -93,6 +93,89 @@ class ScopedAnalyticsReaderTest extends TestCase
         $this->assertSame($stats['failed'] + $stats['bounced'] + $stats['complained'], $detail['failed']);
     }
 
+    public function test_report_and_csv_share_campaign_boundaries_and_independent_growth_periods(): void
+    {
+        $actor = User::findByEmail('admin@mailserver.test');
+        $product = $this->product('report');
+        $sibling = $this->product('sibling', $product->organisation);
+        $this->freezeTime();
+        $this->withoutMiddleware(CountUsers::class);
+        $this->actingAs($actor, config('statamic.users.guards.cp', 'web'));
+        $day = '2025-01-31';
+        foreach ([
+            [$product, '2025-01-31 00:00:00'], [$product, '2025-01-31 23:59:59'],
+            [$product, '2025-02-01 00:00:00'], [$sibling, '2025-01-31 12:00:00'],
+        ] as [$owner, $sentAt]) {
+            $campaign = Campaign::factory()->sent()->create([
+                'organisation_id' => $owner->organisation_id, 'product_id' => $owner->id,
+                'collection' => $owner->primary_collection_handle, 'sent_at' => $sentAt,
+            ]);
+            CampaignSend::factory()->opened()->create(['campaign_id' => $campaign->id]);
+        }
+        $group = SubscriberGroup::factory()->create([
+            'organisation_id' => $product->organisation_id, 'product_id' => $product->id,
+            'collection_handle' => $product->primary_collection_handle, 'audience_scope' => 'product_public',
+        ]);
+        Subscriber::factory()->create(['status' => 'active'])->groupEngagements()->create([
+            'subscriber_group_id' => $group->id, 'first_joined_at' => now(), 'is_member' => true,
+        ]);
+
+        foreach (['product:'.$product->id => 2, 'organisation:'.$product->organisation_id => 3] as $selection => $count) {
+            $filters = ['scope' => $selection, 'from' => $day, 'to' => $day];
+            $page = $this->get(cp_route('newsletter.analytics.performance', $filters))->assertOk();
+            $page->assertSee('Export report CSV')->assertSee($day.' through '.$day)
+                ->assertSee('<th scope="row">Campaigns</th><td>'.$count.'</td>', false)
+                ->assertSee('<dt>Currently eligible</dt><dd>1</dd>', false);
+            $url = cp_route('newsletter.analytics.performance', $filters + ['format' => 'csv']);
+            $page->assertSee($url);
+            $csv = $this->get($url)->assertOk()->streamedContent();
+            $lines = array_map(fn ($line) => str_getcsv($line, ',', '"', ''), explode("\n", trim($csv)));
+            array_shift($lines);
+            $expected = [];
+            foreach ($page->viewData('labels') as $key => $label) {
+                $expected[] = ['Campaign', $label, "$day through $day", (string) $page->viewData('campaign')[$key]];
+            }
+            $growth = $page->viewData('growth');
+            $this->assertSame(1, $growth['months'][11]['new']);
+            $expected[] = ['Audience', 'Ever joined', now()->toDateString(), '1'];
+            $expected[] = ['Audience', 'Currently eligible', now()->toDateString(), '1'];
+            foreach ($growth['months'] as $month) {
+                $expected[] = ['Audience', 'New joiners', $month['label'], (string) $month['new']];
+                $expected[] = ['Audience', 'Cumulative joined', $month['label'], (string) $month['total_joined']];
+            }
+            $this->assertSame($expected, array_map(fn ($row) => array_slice($row, 3), $lines));
+            $headers = [(string) $product->organisation_id, str_starts_with($selection, 'product:') ? (string) $product->id : '', config('app.timezone')];
+            $this->assertSame([$headers], array_values(array_unique(array_map(fn ($row) => array_slice($row, 0, 3), $lines), SORT_REGULAR)));
+        }
+    }
+
+    public function test_cp_report_and_csv_deny_foreign_scopes_and_validate_campaign_dates(): void
+    {
+        $own = $this->product('report-own');
+        $foreign = $this->product('report-foreign');
+        $actor = User::make()->id((string) Str::uuid())->email('operator-report@example.test');
+        $actor->assignRole('scoped_operator');
+        $actor->save();
+        try {
+            $identity = app(StatamicUserIdentityBridgeInterface::class)->provision($actor);
+            OrganisationUserScope::create(['user_id' => $identity->id, 'organisation_id' => $own->organisation_id,
+                'scope_role' => 'organisation_operator', 'status' => 'active']);
+            $this->withoutMiddleware(CountUsers::class);
+            $this->actingAs($actor, config('statamic.users.guards.cp', 'web'));
+            $this->get(cp_route('newsletter.analytics.index'))->assertOk()->assertSee('Organisation and product report');
+            $this->get(cp_route('newsletter.analytics.performance'))->assertOk()->assertSee($own->name)->assertDontSee($foreign->name);
+            foreach (['organisation:'.$foreign->organisation_id, 'product:'.$foreign->id] as $scope) {
+                foreach ([[], ['format' => 'csv']] as $format) {
+                    $this->get(cp_route('newsletter.analytics.performance', ['scope' => $scope] + $format))->assertForbidden();
+                }
+            }
+            $this->getJson(cp_route('newsletter.analytics.performance', ['from' => '2026-05-02', 'to' => '2026-05-01']))
+                ->assertUnprocessable()->assertJsonValidationErrors('to');
+        } finally {
+            $actor->delete();
+        }
+    }
+
     public function test_growth_deduplicates_people_and_scopes_private_memberships_and_opt_outs(): void
     {
         $reader = app(AnalyticsReaderInterface::class);

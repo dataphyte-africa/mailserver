@@ -7,6 +7,7 @@ The December 2026 scoped reader has local MySQL coverage against operational fix
 | Surface | Current source | What it provides |
 | --- | --- | --- |
 | Newsletter CP overview | `AnalyticsController::index` | Period-filtered campaign totals, delivery/open/click rates, daily send volume, and recent campaigns; super admins also see webhook health |
+| Organisation and product report | `NewsletterPerformanceReportController` and `AnalyticsReaderInterface` | Scoped campaign performance, audience snapshot, twelve monthly join totals and matching CSV export |
 | Campaign detail and exports | `AnalyticsController::campaign` and export actions | Recipient status breakdown, open timing, top links, failures, summary CSV, and a queued provider stats sync with progress/status endpoint |
 | Dashboard widget | `NewsletterWidget` | Recent newsletter volume and delivery/engagement summary from operational tables |
 | Audience growth | `AudienceGrowthService` | Per-group or organisation unique joined total, current eligible membership total, and 12 monthly new/total-joined points; current excludes opt-outs and non-active subscribers |
@@ -19,6 +20,8 @@ The CP analytics overview is **collection-filtered**, not a complete product-att
 ## Scoped database reader
 
 Resolve `AnalyticsReaderInterface` through the container. Its two supported reads accept the authenticated operator, an organisation ID, and an optional product ID. Super admins can select active organisations. Other operators need the active CP organisation context and its existing delegation. A product selection must be visible, active, and owned by that organisation. Both methods reject a foreign selection. Historical rows lacking consistent product, organisation and collection ownership are excluded. Team-only grants have no separate reporting entry point.
+
+Open **Newsletter → Analytics → Organisation and product report**. The scope selector lists the organisations and products available in the current CP context. The default campaign range covers today and the preceding 29 calendar days. Both dates shown in the form are inclusive in the displayed timezone. The controller passes midnight after the final day as the reader’s exclusive end. Audience totals are current and the monthly series has its own twelve-month window. The CSV uses the applied scope and dates and includes their IDs, timezone, metric period and value. Each request reads the latest operational rows. Later delivery updates or membership changes can change an export downloaded after the page was opened.
 
 ### Campaign performance
 
