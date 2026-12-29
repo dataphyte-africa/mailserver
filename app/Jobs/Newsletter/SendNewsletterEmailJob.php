@@ -2,6 +2,7 @@
 
 namespace App\Jobs\Newsletter;
 
+use App\Services\Newsletter\CampaignSenderAuthorization;
 use App\Mail\NewsletterMailable;
 use App\Models\CampaignSend;
 use App\Services\Newsletter\AudienceResolver;
@@ -84,7 +85,11 @@ class SendNewsletterEmailJob implements ShouldQueue
 
         $this->throttleSendRate();
         $subscriber->refresh();
-        if ($campaign->team_delivery !== null && ($campaign->refresh()->status !== 'sending'
+        if (! app(CampaignSenderAuthorization::class)->allows($campaign->refresh())) {
+            $send->update(['status' => 'failed', 'failed_at' => now(), 'bounce_reason' => CampaignSenderAuthorization::MESSAGE]);
+            return;
+        }
+        if ($campaign->team_delivery !== null && ($campaign->status !== 'sending'
             || ! app(\App\Services\Platform\EditorCampaignDelivery::class)->eligible($campaign))) {
             $send->update(['status' => 'skipped', 'bounce_reason' => 'Editor delivery authorization is no longer valid']);
             return;

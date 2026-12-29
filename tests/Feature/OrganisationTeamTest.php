@@ -44,6 +44,7 @@ class OrganisationTeamTest extends TestCase
             (require glob(database_path("migrations/*_{$suffix}.php"))[0])->up();
         }
         $this->org = Organisation::create(['name' => 'A', 'slug' => 'a'])->id;
+        config(["newsletter.organisation_from_addresses.{$this->org}" => [config('newsletter.fallback.from_email'), 'fixture@example.test']]);
         $this->product = Product::create(['organisation_id' => $this->org, 'name' => 'Alpha', 'slug' => 'alpha', 'product_type' => 'newsletter'])->id;
         $this->admin = User::make()->id((string) Str::uuid())->email('ws1-'.Str::uuid().'@example.test')->assignRole('scoped_operator');
         $this->admin->save();

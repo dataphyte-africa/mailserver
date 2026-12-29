@@ -65,6 +65,9 @@ class NewsletterOrganisationJourneyTest extends TestCase
         $this->post($create, ['name' => $name])->assertSessionHasNoErrors()->assertRedirect();
         $this->post($create, ['name' => $name])->assertSessionHasNoErrors()->assertRedirect();
         $org = Organisation::where('slug', Str::slug($name))->sole();
+        if ($configuredCollection === null) {
+            config(["newsletter.organisation_from_addresses.{$org->id}" => [config('newsletter.fallback.from_email')]]);
+        }
         $this->assertSame($configuredCollection, $org->primary_collection_handle);
 
         $foreign = Organisation::create(['name' => 'Other publisher', 'slug' => 'other-publisher']);
@@ -119,7 +122,7 @@ class NewsletterOrganisationJourneyTest extends TestCase
         Queue::fake();
         Http::fake();
         config(['platform.organisation_team_enabled' => true, 'newsletter.send_rate' => 60000]);
-        $org = Organisation::create(['slug' => 'publisher', 'name' => 'Publisher', 'primary_collection_handle' => $collection]);
+        $org = Organisation::create(['slug' => config("newsletter.collections.{$collection}.organisation_slug"), 'name' => 'Publisher', 'primary_collection_handle' => $collection]);
         $product = app(NewsletterProductSetup::class)->create($org, 'Test publication', 'News');
         $definition = Yaml::parseFile(resource_path("blueprints/collections/$collection/$handle.yaml"));
         $blueprint = Blueprint::make($handle)->setNamespace("collections.$collection")->setContents($definition);

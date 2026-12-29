@@ -11,6 +11,14 @@ This guide describes what the repository requires. It does not assert that a par
 - Apply the nullable engagement checkpoint migration and reload all default workers before allowing new recalculations. Each page has three attempts and a 60-second job timeout. Verify that queue visibility or `retry_after` exceeds 60 seconds. Check page duration and reconcile one affected organisation’s ratings and completion timestamp before requesting the others. A manual request or the daily dispatcher can reissue a checkpoint after an hour without progress. For rollback, finish active runs and drain their page jobs before reverting workers.
 - The Redis queue fallback is 720 seconds, longer than the campaign worker's 660-second timeout and its 600-second job budget. Before releasing, verify the *effective* `redis.retry_after` in cached production configuration and that every worker has been gracefully restarted onto the same configuration. A code or `.env` change alone does not update already-running workers.
 
+## Campaign From addresses
+
+The four configured newsletter organisations can use their collection's configured From address when both the organisation slug and primary collection match the configured identity. Additional addresses require an explicit entry keyed by the organisation's database ID in that environment. For example, `NEWSLETTER_ORGANISATION_FROM_ADDRESSES='{"42":["news@example.org","briefs@example.org"]}'` approves those two exact mailboxes for organisation 42. An organisation using the platform fallback must have that address explicitly approved. A verified website domain or reply-to address grants no From identities.
+
+Before rollout, reconcile the effective From address of pending campaigns against their organisation's approved mailboxes and confirm provider approval for each. Confirm ownership of legacy campaigns that have no organisation. Rebuild the Laravel config cache and restart long-lived web, scheduler and queue processes together before resuming delivery. The application checks the effective From address again in the email worker.
+
+A due campaign with an unapproved sender moves to failed. Its From address and schedule remain available for review. For a campaign with no deliveries, reset it to draft, select an approved address, then explicitly send or schedule it again. If delivery had already begun, inspect the per-recipient failure reasons and existing deliveries before planning recovery. Historical previews and archives remain readable.
+
 ## Deployment checks
 
 1. Identify a current recoverable Cloudways backup and verify its scope before the release. There is no project staging environment, and SSH inspection alone has not established a current snapshot or restore target. Do not treat this repository's passing local tests as a restore rehearsal.

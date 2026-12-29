@@ -5,6 +5,7 @@ namespace App\Jobs\Newsletter;
 use App\Models\Campaign;
 use App\Services\Newsletter\AudienceResolver;
 use App\Services\Newsletter\CampaignSendRetryService;
+use App\Services\Newsletter\CampaignSenderAuthorization;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -28,6 +29,11 @@ class ResumeFailedCampaignSendsJob implements ShouldQueue
 
         if (! $campaign) {
             Log::warning("ResumeFailedCampaignSendsJob: campaign {$this->campaignId} not found");
+            return;
+        }
+
+        if (! app(CampaignSenderAuthorization::class)->allows($campaign)) {
+            Log::warning(CampaignSenderAuthorization::MESSAGE, ['campaign_id' => $campaign->id]);
             return;
         }
 

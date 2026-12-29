@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\CP\Newsletter;
 
+use App\Services\Newsletter\CampaignSenderAuthorization;
 use App\Exceptions\Newsletter\CampaignAudienceOwnershipException;
 use App\Http\Controllers\Controller;
 use App\Jobs\Newsletter\DispatchCampaignJob;
@@ -84,6 +85,9 @@ class CampaignController extends Controller
 
         return view('newsletter.cp.campaigns.create', [
             'products' => $scopedProducts,
+            'approvedFromAddresses' => $scopedProducts->mapWithKeys(fn ($product) => [
+                $product->id => app(CampaignSenderAuthorization::class)->approvedAddresses($product->organisation),
+            ]),
             'privateGroups' => app(ScopedSubscriberGroupProductSelector::class)->groupsFor($request->user())
                 ->filter(fn ($group) => $group->isPrivateAudience() && ! $group->isArchived())
                 ->load(['subGroups' => fn ($query) => $query->where('purpose', 'engagement')
@@ -133,6 +137,7 @@ class CampaignController extends Controller
             ]);
         }
 
+        app(CampaignSenderAuthorization::class)->validateForProduct($product, $data['from_email'] ?? null);
         $this->validateEntryForProduct($data['entry_id'] ?? null, $product);
         if (($data['audience_scope'] ?? 'product_public') === 'organisation_private'
             && in_array($data['action'], ['schedule', 'send'], true)
@@ -411,6 +416,10 @@ class CampaignController extends Controller
             ]);
         }
 
+        if (! array_key_exists('from_email', $data)) {
+            $data['from_email'] = $campaign->from_email;
+        }
+        app(CampaignSenderAuthorization::class)->validateForProduct($product, $data['from_email'] ?? null);
         $this->validateEntryForProduct($data['entry_id'] ?? null, $product);
         if ($campaign->audience_scope === 'organisation_private'
             && in_array($data['action'], ['schedule', 'send'], true)
@@ -545,6 +554,7 @@ class CampaignController extends Controller
             $this->validateEntryForProduct($campaign->entry_id, $product);
         }
         $workflow->assertCanSend($request->user(), $campaign);
+        app(CampaignSenderAuthorization::class)->validate($campaign);
 
         if ($campaign->status !== 'draft') {
             $campaign->update(['status' => 'draft', 'scheduled_at' => null]);
@@ -561,7 +571,7 @@ class CampaignController extends Controller
     {
         $retryService = app(CampaignSendRetryService::class);
         $campaignId = (int) $campaign;
-        Campaign::findOrFail($campaignId);
+        $campaign = Campaign::findOrFail($campaignId);
         $retryable = $retryService->countRetryableFailures($campaignId);
 
         if ($retryable === 0) {
@@ -569,6 +579,7 @@ class CampaignController extends Controller
                 ->with('error', 'No retryable failed sends were found for this campaign.');
         }
 
+        app(CampaignSenderAuthorization::class)->validate($campaign);
         ResumeFailedCampaignSendsJob::dispatch($campaignId)->onQueue('campaigns');
 
         return redirect(cp_route('newsletter.campaigns.show', $campaignId))
@@ -739,6 +750,7 @@ class CampaignController extends Controller
     {
         $request->validate(['email' => 'required|email']);
 
+        app(CampaignSenderAuthorization::class)->validate($campaign);
         $email = $request->input('email');
 
         // Use an existing subscriber or a synthetic one
@@ -808,11 +820,11 @@ class CampaignController extends Controller
 
     private function markCampaignAsQueuedForDispatch(Campaign $campaign): void
     {
-        $campaign->forceFill([
+        Campaign::whereKey($campaign->id)->where('status', $campaign->status)->update([
             'status'       => 'sending',
             'sent_at'      => now(),
             'scheduled_at' => null,
-        ])->save();
+        ]);
     }
 
     private function collectionOptions(): array

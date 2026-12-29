@@ -106,6 +106,7 @@ class NewsletterCampaignLifecycleTest extends BaseTestCase
             'subscriber_group_id' => $group->id, 'purpose' => 'preference', 'slug' => 'members',
         ]);
         $subscriber->allSubGroups()->attach($members->id, ['subscribed_at' => now()]);
+        config(["newsletter.organisation_from_addresses.{$organisation->id}" => [$campaign->from_email]]);
         $campaign->update(['organisation_id' => $organisation->id, 'audience_scope' => 'organisation_private']);
         CampaignAudience::query()->create([
             'campaign_id' => $campaign->id,
@@ -172,6 +173,7 @@ class NewsletterCampaignLifecycleTest extends BaseTestCase
             'total_recipients' => 1,
         ]);
 
+        $this->approveFixtureSender($campaign);
         CampaignSend::factory()->for($campaign)->failed()->create([
             'bounce_reason' => 'App\\Jobs\\Newsletter\\SendNewsletterEmailJob has been attempted too many times.',
         ]);
@@ -216,11 +218,12 @@ class NewsletterCampaignLifecycleTest extends BaseTestCase
             'total_recipients' => 3,
         ]);
 
+        $this->approveFixtureSender($campaign);
         $subscriberA = Subscriber::factory()->create();
         $subscriberB = Subscriber::factory()->create();
         $subscriberC = Subscriber::factory()->create();
 
-        $group = SubscriberGroup::factory()->create();
+        $group = SubscriberGroup::factory()->create(['organisation_id' => $campaign->organisation_id]);
         $choice = SubscriberSubGroup::factory()->create(['subscriber_group_id' => $group->id]);
         foreach ([$subscriberA, $subscriberB] as $reader) {
             $reader->subGroups()->attach($choice->id, ['subscribed_at' => now()]);
@@ -260,5 +263,12 @@ class NewsletterCampaignLifecycleTest extends BaseTestCase
         Queue::assertNotPushed(SendNewsletterEmailJob::class, fn ($job) => in_array($job->campaignSendId, [$queued->id, $delivered->id, $nonRetryable->id]));
         Queue::assertPushed(SendNewsletterEmailJob::class, 2);
         Queue::assertPushedOn('emails', SendNewsletterEmailJob::class);
+    }
+
+    private function approveFixtureSender(Campaign $campaign): void
+    {
+        $org = Organisation::create(['name' => 'Retry publisher', 'slug' => 'retry-publisher']);
+        $campaign->update(['organisation_id' => $org->id]);
+        config(["newsletter.organisation_from_addresses.{$org->id}" => [$campaign->from_email]]);
     }
 }

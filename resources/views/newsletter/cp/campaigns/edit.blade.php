@@ -86,9 +86,15 @@
                     </div>
                     <div>
                         <label class="block text-sm font-medium text-grey-80 mb-1">From Email</label>
-                        <input type="email" name="from_email"
+                        <input type="email" list="approved-from-addresses" name="from_email"
                                value="{{ old('from_email', $campaign->from_email) }}"
                                class="input-text w-full">
+                        <datalist id="approved-from-addresses">
+                            @foreach(app(\App\Services\Newsletter\CampaignSenderAuthorization::class)->approvedAddresses($product->organisation) as $address)
+                                <option value="{{ $address }}"></option>
+                            @endforeach
+                        </datalist>
+                        <p class="text-xs text-grey-60 mt-1">Use an address approved for this organisation.</p>
                     </div>
                     <div>
                         <label class="block text-sm font-medium text-grey-80 mb-1">Reply-To</label>

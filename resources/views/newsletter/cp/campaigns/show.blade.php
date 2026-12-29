@@ -124,6 +124,11 @@
     </div>
 </div>
 
+@if($errors->has('from_email') || ($campaign->status === 'failed' && ! app(\App\Services\Newsletter\CampaignSenderAuthorization::class)->allows($campaign)))
+    <p role="alert" class="bg-red-100 border border-red-300 text-red-800 rounded p-3 mb-6 text-sm">
+        {{ \App\Services\Newsletter\CampaignSenderAuthorization::MESSAGE }}
+    </p>
+@endif
 @if(session('success'))
     <div class="bg-green-100 border border-green-300 text-green-800 rounded p-3 mb-6 text-sm">
         {{ session('success') }}

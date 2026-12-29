@@ -87,8 +87,14 @@
                     </div>
                     <div>
                         <label class="block text-sm font-medium text-grey-80 mb-1">From Email</label>
-                        <input type="email" name="from_email" value="{{ old('from_email') }}"
-                               class="input-text w-full" placeholder="newsletter@dataphyte.com">
+                        <input type="email" list="approved-from-addresses" name="from_email" value="{{ old('from_email') }}"
+                               class="input-text w-full">
+                        <datalist id="approved-from-addresses">
+                            <template x-for="address in (approvedFromAddresses[productId] || [])" :key="address">
+                                <option :value="address"></option>
+                            </template>
+                        </datalist>
+                        <p class="text-xs text-grey-60 mt-1">Use an address approved for the selected organisation.</p>
                     </div>
                     <div>
                         <label class="block text-sm font-medium text-grey-80 mb-1">Reply-To</label>
@@ -236,6 +242,7 @@ const OLD_ENTRY_ID = @js((string) old('entry_id', ''));
 
 function campaignForm() {
     return {
+        approvedFromAddresses: @js($approvedFromAddresses),
         productId: @js((string) old('product_id', '')),
         audienceScope: @js(old('audience_scope', 'product_public')),
         privateGroupId: @js((string) old('private_group_id', '')),

@@ -4,6 +4,7 @@ namespace App\Mail;
 
 use App\Models\Campaign;
 use App\Models\Subscriber;
+use App\Services\Newsletter\CampaignSenderAuthorization;
 use App\Services\Newsletter\NewsletterPublicUrlService;
 use App\Services\Newsletter\CuratedRssStoriesService;
 use App\Services\Newsletter\RssFeedService;
@@ -34,6 +35,13 @@ class NewsletterMailable extends Mailable
         public readonly bool       $publicArchive = false,
         public readonly bool       $testEmail = false,
     ) {}
+
+    public function send($mailer)
+    {
+        app(CampaignSenderAuthorization::class)->validate($this->campaign);
+
+        return parent::send($mailer);
+    }
 
     public function hasEntry(): bool
     {

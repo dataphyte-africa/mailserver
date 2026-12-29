@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\CP\Platform;
 
+use App\Services\Newsletter\CampaignSenderAuthorization;
 use App\Models\EntryModel;
 use App\Models\Product;
 use App\Services\Newsletter\NewsletterEntryProduct;
@@ -193,6 +194,9 @@ class TeamProductController
                 'headline' => $access->forms($product),
             };
             $target = $query->whereKey($record)->lockForUpdate()->firstOrFail();
+            if ($field === 'subject') {
+                app(CampaignSenderAuthorization::class)->validate($target);
+            }
             $target->update($request->validate([$field => ['required', 'string', 'max:'.$max]]));
         }, 3);
 

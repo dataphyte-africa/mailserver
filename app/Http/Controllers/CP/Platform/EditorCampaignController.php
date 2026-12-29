@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\CP\Platform;
 
+use App\Services\Newsletter\CampaignSenderAuthorization;
 use App\Jobs\Newsletter\DispatchCampaignJob;
 use App\Models\Product;
 use App\Services\Platform\EditorCampaignDelivery;
@@ -23,6 +24,7 @@ class EditorCampaignController
                 'name' => 'required|string|max:255', 'subject' => 'required|string|max:255']);
             $entry = $access->entries($product)->whereKey($data['entry'])->lockForUpdate()->firstOrFail();
             $group = $access->audiences($product)->whereKey($data['group'])->lockForUpdate()->firstOrFail();
+            app(CampaignSenderAuthorization::class)->validateForProduct($product, null);
             $campaign = $product->campaigns()->create([
                 'organisation_id' => $product->organisation_id, 'collection' => $product->primary_collection_handle,
                 'entry_id' => $entry->id, 'audience_scope' => 'product_public', 'name' => $data['name'],
@@ -44,6 +46,7 @@ class EditorCampaignController
                 'action' => 'required|in:send,schedule', 'scheduled_at' => 'exclude_unless:action,schedule|required|date_format:Y-m-d\\TH:i|after:now']);
             $campaign = $access->campaigns($product)->whereKey($record)->lockForUpdate()->firstOrFail();
             abort_unless($campaign->status === 'draft' && ! $campaign->sends()->exists(), 409);
+            app(CampaignSenderAuthorization::class)->validate($campaign);
             $campaign->team_delivery = [
                 'actor' => $request->user()->id(),
                 'grant' => $grant->grant_id,

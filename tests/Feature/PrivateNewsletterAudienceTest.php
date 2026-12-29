@@ -111,7 +111,7 @@ class PrivateNewsletterAudienceTest extends TestCase
         [$organisation, $template] = $this->organisationAndTemplate();
         $group = $this->privateGroup($organisation);
         $subscriber = Subscriber::factory()->create(['status' => 'active']);
-        $campaign = Campaign::factory()->create([
+        $campaign = Campaign::factory()->insight()->create([
             'organisation_id' => $organisation->id,
             'product_id' => $template->id,
             'collection' => $template->primary_collection_handle,
@@ -336,6 +336,7 @@ class PrivateNewsletterAudienceTest extends TestCase
             'name' => 'Private Insight', 'slug' => 'private-insight', 'status' => 'active',
             'primary_collection_handle' => 'insight_newsletters',
         ]);
+        config(["newsletter.organisation_from_addresses.{$organisation->id}" => [config('newsletter.collections.insight_newsletters.from_email')]]);
         $template = Product::query()->create([
             'organisation_id' => $organisation->id, 'name' => 'Insight Updates',
             'slug' => 'private-insight-updates', 'status' => 'active', 'product_type' => 'newsletter',

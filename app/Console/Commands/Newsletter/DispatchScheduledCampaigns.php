@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands\Newsletter;
 
+use App\Services\Newsletter\CampaignSenderAuthorization;
 use App\Jobs\Newsletter\DispatchCampaignJob;
 use App\Models\Campaign;
 use Illuminate\Console\Command;
@@ -20,7 +21,15 @@ class DispatchScheduledCampaigns extends Command
             return;
         }
 
+        $dispatched = 0;
+        $senders = app(CampaignSenderAuthorization::class);
         foreach ($due as $campaign) {
+            if (! $senders->allows($campaign)) {
+                $senders->failPendingDispatch($campaign);
+                $this->warn("Campaign #{$campaign->id}: ".CampaignSenderAuthorization::MESSAGE);
+                continue;
+            }
+            $dispatched++;
             DispatchCampaignJob::dispatch($campaign->id)
                 ->onQueue('campaigns');
 
@@ -28,14 +37,14 @@ class DispatchScheduledCampaigns extends Command
                 // The worker atomically claims editor-authorized campaigns.
                 continue;
             }
-            $campaign->forceFill([
+            Campaign::whereKey($campaign->id)->where('status', 'scheduled')->update([
                 'status'  => 'sending',
                 'sent_at' => now(),
-            ])->save();
+            ]);
 
             $this->info("Dispatched campaign #{$campaign->id}: {$campaign->name}");
         }
 
-        $this->info("Total dispatched: {$due->count()}");
+        $this->info("Total dispatched: {$dispatched}");
     }
 }

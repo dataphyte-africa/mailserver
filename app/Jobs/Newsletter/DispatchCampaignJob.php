@@ -2,6 +2,7 @@
 
 namespace App\Jobs\Newsletter;
 
+use App\Services\Newsletter\CampaignSenderAuthorization;
 use App\Models\Campaign;
 use App\Models\CampaignSend;
 use App\Services\Newsletter\AudienceResolver;
@@ -51,6 +52,12 @@ class DispatchCampaignJob implements ShouldQueue
         // If already sending with recipients, a prior job handled it — bail out.
         if ($campaign->status === 'sending' && $campaign->total_recipients > 0) {
             Log::info("DispatchCampaignJob: campaign {$campaign->id} already dispatched ({$campaign->total_recipients} recipients) — skipping");
+            return;
+        }
+
+        $senders = app(CampaignSenderAuthorization::class);
+        if (! $senders->allows($campaign)) {
+            $senders->failPendingDispatch($campaign);
             return;
         }
 

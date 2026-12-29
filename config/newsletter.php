@@ -20,9 +20,13 @@ return [
     | collection.
     */
 
+    // Exact From addresses by organisation database ID. Invalid or absent maps grant no additional addresses.
+    'organisation_from_addresses' => json_decode((string) env('NEWSLETTER_ORGANISATION_FROM_ADDRESSES', '{}'), true) ?: [],
+
     'collections' => [
 
         'insight_newsletters' => [
+            'organisation_slug' => 'insight-newsletters',
             'label'       => 'Dataphyte Insight',
             'short_label' => 'Insight',
             'group_name'  => 'Insight Subscribers',
@@ -59,6 +63,7 @@ return [
         ],
 
         'foundation_newsletters' => [
+            'organisation_slug' => 'foundation-newsletters',
             'label'       => 'Dataphyte Foundation',
             'short_label' => 'Foundation',
             'group_name'  => 'Foundation',
@@ -95,6 +100,7 @@ return [
         ],
 
         'academy_newsletters' => [
+            'organisation_slug' => 'academy-newsletters',
             'label'       => 'Dataphyte Academy',
             'short_label' => 'Academy',
             'group_name'  => 'Dataphyte Academy',
@@ -129,6 +135,7 @@ return [
         ],
 
         'policy_point_newsletters' => [
+            'organisation_slug' => 'policy-point-newsletters',
             'label'       => 'Policy Point',
             'short_label' => 'Policy Point',
             'group_name'  => 'Policy Point',

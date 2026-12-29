@@ -7,6 +7,7 @@ use App\Models\Campaign;
 use App\Models\CampaignSend;
 use App\Services\Newsletter\CampaignFinalizer;
 use App\Services\Newsletter\CampaignSendRetryService;
+use App\Services\Newsletter\CampaignSenderAuthorization;
 use Illuminate\Console\Command;
 
 /**
@@ -25,7 +26,15 @@ class SendQueuedEmails extends Command
         $campaignId = $this->option('campaign');
 
         if ($this->option('retry-failed')) {
-            $requeued = $retryService->requeueRetryableFailures($campaignId);
+            $requeued = 0;
+            $candidates = $retryService->retryableFailuresQuery($campaignId)->select('campaign_id');
+            Campaign::whereIn('id', $candidates)->eachById(function ($campaign) use ($retryService, &$requeued) {
+                if (! app(CampaignSenderAuthorization::class)->allows($campaign)) {
+                    $this->warn("Campaign #{$campaign->id}: ".CampaignSenderAuthorization::MESSAGE);
+                    return;
+                }
+                $requeued += $retryService->requeueRetryableFailures($campaign->id);
+            });
             $this->info("Re-queued {$requeued} retryable failed sends.");
         }
 

@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands\Newsletter;
 
+use App\Services\Newsletter\CampaignSenderAuthorization;
 use App\Mail\NewsletterMailable;
 use App\Models\Campaign;
 use App\Models\Subscriber;
@@ -42,6 +43,11 @@ class TestSend extends Command
 
         if (! $campaign) {
             $this->error("Campaign #{$campaignId} not found.");
+            return self::FAILURE;
+        }
+
+        if (! app(CampaignSenderAuthorization::class)->allows($campaign)) {
+            $this->error(CampaignSenderAuthorization::MESSAGE);
             return self::FAILURE;
         }
 
