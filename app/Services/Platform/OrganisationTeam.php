@@ -14,7 +14,18 @@ use Statamic\Facades\User as StatamicUser;
 
 class OrganisationTeam
 {
-    public const ROLES = ['manager', 'editor', 'reviewer', 'approver', 'sender', 'analyst'];
+    // A distinct stored value prevents old editor grants or codes from acquiring delivery rights.
+    public const EDITOR = 'campaign_editor';
+    private const LEGACY_ROLES = ['manager', 'editor', 'reviewer', 'approver', 'sender', 'analyst'];
+
+    public static function roleLabel(string $role): string
+    {
+        return match ($role) {
+            self::EDITOR => 'Editor',
+            'organisation_admin' => 'Manager',
+            default => ucfirst($role).' (legacy product role)',
+        };
+    }
 
     public function __construct(private StatamicUserIdentityBridgeInterface $identity, private CpOperatorScope $scope) {}
 
@@ -49,7 +60,8 @@ class OrganisationTeam
             $this->lockOrganisation($org);
             $inviter = $this->admin($actor, $org);
             $this->product($org, $product);
-            abort_unless(in_array($role, self::ROLES, true), 422);
+            abort_unless($role === 'editor', 422);
+            $role = self::EDITOR;
             $email = Str::lower(trim($email));
             abort_if($email === Str::lower($actor->email()), 403);
             $key = ['organisation_id' => $org, 'product_id' => $product, 'email' => $email];
@@ -82,7 +94,7 @@ class OrganisationTeam
             $inviter = $inviterId ? StatamicUser::find($inviterId) : null;
             abort_unless($inviter && ! $inviter->isSuper() && $inviter->hasPermission('access cp'), 403);
             $this->product($org, $invite->product_id);
-            abort_unless(in_array($invite->role, self::ROLES, true), 403);
+            abort_unless($invite->role === self::EDITOR, 403);
             // Linking an existing unclaimed identity can also activate its unrelated legacy grants.
             abort_if(User::whereRaw('lower(email) = ?', [$invite->email])->whereNull('statamic_user_id')->lockForUpdate()->first(), 403);
             $target = $this->identity->provision($actor);
@@ -92,7 +104,7 @@ class OrganisationTeam
             ])->lockForUpdate()->first(), 403);
             $key = ['organisation_id' => $org, 'product_id' => $invite->product_id, 'user_id' => $target->id];
             $before = DB::table('team_product_grants')->where($key)->first(['role', 'active']);
-            $grant = ['role' => $invite->role, 'active' => true];
+            $grant = ['role' => $invite->role, 'active' => true, 'authorizing_invitation_id' => $invite->id];
             DB::table('team_product_grants')->updateOrInsert($key, $grant);
             DB::table('team_invitations')->where('id', $invite->id)->update(['status' => 'accepted']);
             $this->audit($actor, $org, $invite->product_id, $actor->id(), 'accepted', $before,
@@ -163,13 +175,23 @@ class OrganisationTeam
         ]);
     }
 
+    public function managedProducts(Operator $actor)
+    {
+        return DB::table('products')->join('organisations', 'organisations.id', '=', 'products.organisation_id')
+            ->join('organisation_user_scope as managers', 'managers.organisation_id', '=', 'organisations.id')
+            ->where('managers.user_id', $this->identity->resolve($actor)?->id)->where('managers.status', 'active')
+            ->where('managers.scope_role', 'organisation_admin')->where('organisations.id', $this->scope->activeOrganisationId($actor))
+            ->where('organisations.status', 'active')->where('products.status', 'active')
+            ->select('organisations.id as organisation_id', 'organisations.name as organisation', 'products.name', 'products.id', 'managers.scope_role as role');
+    }
+
     public function assignedProducts(Operator $actor)
     {
         return DB::table('team_product_grants as grants')->join('products', 'products.id', '=', 'grants.product_id')
             ->join('organisations', 'organisations.id', '=', 'grants.organisation_id')
             ->whereColumn('products.organisation_id', 'grants.organisation_id')->where('organisations.status', 'active')
-            ->where('products.status', 'active')->where('grants.active', true)->whereIn('grants.role', self::ROLES)
+            ->where('products.status', 'active')->where('grants.active', true)->whereIn('grants.role', [self::EDITOR, ...self::LEGACY_ROLES])
             ->where('grants.user_id', $this->identity->resolve($actor)?->id)
-            ->select('organisations.name as organisation', 'products.name', 'products.id', 'grants.role')->orderBy('products.name');
+            ->select('organisations.name as organisation', 'products.name', 'products.id', 'grants.role', 'grants.id as grant_id', 'grants.authorizing_invitation_id')->orderBy('products.name');
     }
 }

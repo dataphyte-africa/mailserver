@@ -26,6 +26,7 @@ class Campaign extends Model
     ];
 
     protected $casts = [
+        'team_delivery' => 'array',
         'scheduled_at'                  => 'datetime',
         'sent_at'                       => 'datetime',
         'last_stats_sync_requested_at'  => 'datetime',

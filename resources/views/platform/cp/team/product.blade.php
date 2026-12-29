@@ -4,6 +4,11 @@
 @if($errors->any())<p role="alert">{{ $errors->first() }}</p>@endif
 @if($entries)
 <h2>Entries</h2>
+@if($deliver)
+<form method="POST" action="{{ route('team.entry.create', $product) }}">@csrf
+<label>Issue title <input name="title" required maxlength="255"></label>
+<label>Body <textarea name="body" required maxlength="50000"></textarea></label><button>Create draft issue</button></form>
+@endif
 <ul>@forelse($entries as $entry)<li><a href="{{ route('team.entry', [$product, $entry->id]) }}">{{ $entry->slug }}</a></li>
 @empty <li>No entries.</li> @endforelse</ul>{{ $entries->links() }}
 @endif
@@ -13,6 +18,19 @@
 @if($editSubject && $campaign->status === 'draft')
 <form method="POST" action="{{ route('team.campaign.subject', [$product, $campaign->id]) }}">@csrf @method('PATCH')
 <label>Subject <input name="subject" maxlength="255" required value="{{ $campaign->subject }}"></label><button>Save subject</button></form>
+@if($deliver && $campaign->entry_id && $campaign->audiences->count() === 1 &&
+    $campaign->audiences->first()->send_to_all &&
+    $campaign->audiences->first()->targetable_type === (new \App\Models\SubscriberGroup)->getMorphClass() &&
+    $deliveryGroups->has($campaign->audiences->first()->targetable_id))
+@php($groupId = $campaign->audiences->first()->targetable_id)
+<form method="POST" action="{{ route('team.campaign.delivery', [$product, $campaign->id]) }}">@csrf
+<p><a href="{{ route('team.entry', [$product, $campaign->entry_id]) }}">Review issue</a></p>
+<input type="hidden" name="group" value="{{ $groupId }}">
+<label><input type="checkbox" name="confirm" value="1" required> Deliver to eligible subscribers in {{ $deliveryGroups[$groupId] }}</label>
+<button name="action" value="send">Send now</button>
+<label>Scheduled time ({{ config('app.timezone') }}) <input type="datetime-local" name="scheduled_at"></label>
+<button name="action" value="schedule">Schedule</button></form>
+@endif
 @else <p>{{ $campaign->subject }}</p> @endif
 @empty <p>No campaigns.</p> @endforelse
 {{ $campaigns->links() }}

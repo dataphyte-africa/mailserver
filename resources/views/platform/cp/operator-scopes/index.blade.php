@@ -74,7 +74,7 @@
                                 <label>
                                     <input type="checkbox" name="admin_organisation_ids[]" value="{{ $organisation->id }}"
                                         @checked($identity?->organisationScopes->where('status', 'active')->where('scope_role', 'organisation_admin')->contains('organisation_id', $organisation->id))>
-                                    Team administrator for {{ $organisation->name }} (requires organisation access)
+                                    Organisation Manager for {{ $organisation->name }} (requires organisation access)
                                 </label>
                             @endif
                         @endforeach

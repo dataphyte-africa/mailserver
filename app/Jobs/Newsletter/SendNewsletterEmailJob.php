@@ -84,7 +84,12 @@ class SendNewsletterEmailJob implements ShouldQueue
 
         $this->throttleSendRate();
         $subscriber->refresh();
-        if (! app(AudienceResolver::class)->includesSubscriber($campaign->load('audiences.targetable'), $subscriber)) {
+        if ($campaign->team_delivery !== null && ($campaign->refresh()->status !== 'sending'
+            || ! app(\App\Services\Platform\EditorCampaignDelivery::class)->eligible($campaign))) {
+            $send->update(['status' => 'skipped', 'bounce_reason' => 'Editor delivery authorization is no longer valid']);
+            return;
+        }
+        if (! app(AudienceResolver::class)->includesSubscriber($campaign->loadMissing('audiences.targetable'), $subscriber)) {
             $send->update(['status' => 'skipped', 'bounce_reason' => 'No longer eligible for this audience']);
             return;
         }

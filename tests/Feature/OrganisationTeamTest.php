@@ -40,7 +40,7 @@ class OrganisationTeamTest extends TestCase
             (require $migration)->up();
         }
         foreach (['create_subscribers_table', 'create_campaigns_table', 'create_subscriber_groups_table', 'create_sites_table', 'create_users_table', 'add_statamic_user_id_to_users_table', 'create_organisations_table',
-            'create_products_table', 'create_organisation_user_scope_table', 'create_organisation_team_tables'] as $suffix) {
+            'create_products_table', 'create_organisation_user_scope_table', 'create_organisation_team_tables', 'bind_campaigns_to_editor_grants'] as $suffix) {
             (require glob(database_path("migrations/*_{$suffix}.php"))[0])->up();
         }
         $this->org = Organisation::create(['name' => 'A', 'slug' => 'a'])->id;
@@ -82,7 +82,7 @@ class OrganisationTeamTest extends TestCase
         $this->assertDatabaseHas('team_invitations', ['token_hash' => hash('sha256', $token)]);
         $this->actingAs($this->admin)->post(route('team.accept'), ['invitation_code' => $token])->assertForbidden();
         $this->actingAs($this->recipient)->post(route('team.accept'), ['invitation_code' => $token])->assertRedirect(route('team.workspace'));
-        $this->get(route('team.workspace'))->assertOk()->assertSee('Alpha')->assertSee('editor');
+        $this->get(route('team.workspace'))->assertOk()->assertSee('Alpha')->assertSee('Editor');
         $this->post(route('team.accept'), ['invitation_code' => $token])->assertForbidden();
         $this->assertDatabaseCount('team_product_grants', 1);
         $this->assertDatabaseCount('team_access_events', 2);
@@ -148,7 +148,7 @@ class OrganisationTeamTest extends TestCase
     public function test_admin_can_issue_and_revoke_an_invitation_from_the_team_screen(): void
     {
         $this->actingAs($this->admin)->get(cp_route('org-team.index', $this->org))->assertOk()->assertSee('Invite to a product');
-        $form = ['email' => $this->recipient->email(), 'product_id' => $this->product, 'role' => 'reviewer'];
+        $form = ['email' => $this->recipient->email(), 'product_id' => $this->product, 'role' => 'editor'];
         $this->post(cp_route('org-team.invite', $this->org), $form)->assertOk()->assertSee('Invitation code');
         $this->get(cp_route('org-team.index', $this->org))->assertSee($this->recipient->email());
         $id = DB::table('team_invitations')->value('id');
@@ -207,6 +207,7 @@ class OrganisationTeamTest extends TestCase
     public function test_disabled_cp_and_operator_replacement_work_on_the_pre_team_schema(): void
     {
         config(['platform.organisation_team_enabled' => false]);
+        (require database_path('migrations/2026_12_29_200000_bind_campaigns_to_editor_grants.php'))->down();
         (require database_path('migrations/2026_12_29_140000_create_organisation_team_tables.php'))->down();
         $this->actingAs($this->admin)->get(cp_route('newsletter.organisation-context.index'))->assertOk();
         $this->get(cp_route('org-team.index', $this->org))->assertNotFound();
@@ -227,7 +228,7 @@ class OrganisationTeamTest extends TestCase
     public function test_super_can_provision_a_roleless_sign_in_then_recipient_activates_and_accepts(): void
     {
         $email = 'onboarding-'.Str::uuid().'@example.test';
-        $token = $this->team->invite($this->admin, $this->org, $this->product, $email, 'analyst');
+        $token = $this->team->invite($this->admin, $this->org, $this->product, $email, 'editor');
         $super = User::make()->id((string) Str::uuid())->email('super@example.test')->set('super', true);
         config(['statamic.editions.pro' => true]);
         $this->actingAs($this->admin)->postJson(cp_route('users.store'), ['email' => $email])->assertForbidden();
@@ -250,7 +251,7 @@ class OrganisationTeamTest extends TestCase
             $this->post(route('statamic.login'), ['email' => $email, 'password' => $password, '_redirect' => route('team.workspace')])
                 ->assertRedirect(route('team.workspace'));
             $this->post(route('team.accept'), ['invitation_code' => $token])->assertRedirect(route('team.workspace'));
-            $this->assertDatabaseHas('team_product_grants', ['product_id' => $this->product, 'role' => 'analyst', 'active' => true]);
+            $this->assertDatabaseHas('team_product_grants', ['product_id' => $this->product, 'role' => OrganisationTeam::EDITOR, 'active' => true]);
             Mail::assertNothingOutgoing();
         } finally {
             User::findByEmail($email)?->delete();
@@ -349,9 +350,141 @@ class OrganisationTeamTest extends TestCase
         Mail::assertNothingOutgoing();
     }
 
+    public function test_legacy_roles_and_pending_codes_cannot_gain_editor_delivery_or_manager_authority(): void
+    {
+        $code = $this->invite();
+        DB::table('team_invitations')->update(['role' => 'editor']);
+        $this->denied(fn () => $this->team->accept($this->recipient, $code));
+        $this->assertDatabaseCount('team_product_grants', 0);
+        $this->team->accept($this->recipient, $this->invite());
+        $access = app(\App\Services\Platform\TeamProductAccess::class);
+        $product = Product::findOrFail($this->product);
+        foreach (['manager', 'editor', 'approver', 'sender', 'reviewer', 'analyst'] as $legacy) {
+            DB::table('team_product_grants')->update(['role' => $legacy]);
+            $grant = $access->assignment($this->recipient, $product);
+            $this->assertSame($legacy, $grant->role);
+            $this->assertFalse($access->allows($grant, 'campaigns.deliver'));
+            $this->assertFalse($access->allows($grant, 'entries.publish'));
+            $this->actingAs($this->recipient)->postJson(route('team.campaign.delivery', [$product, 1]))->assertForbidden();
+            $this->postJson(route('team.entry.create', $product))->assertForbidden();
+        }
+        $this->actingAs($this->admin)->postJson(cp_route('org-team.invite', $this->org), [
+            'role' => 'manager', 'email' => 'a@example.test', 'product_id' => $product->id,
+        ])->assertUnprocessable();
+        $manager = $access->assignment($this->admin, $product);
+        $this->assertSame('organisation_admin', $manager->role);
+        $this->assertTrue($access->allows($manager, 'audiences.manage_memberships'));
+        $this->get(route('team.workspace'))->assertOk()->assertSee('Manage newsletter setup')->assertSee('Manager');
+    }
+
+    public function test_editor_publishes_and_authorizes_only_assigned_product_deliveries(): void
+    {
+        \Illuminate\Support\Facades\Queue::fake();
+        foreach (['create_email_templates_table', 'create_subscriber_sub_groups_table', 'add_ownership_columns_to_product_owned_records',
+            'add_private_newsletter_audiences', 'add_collection_handle_to_subscriber_groups_table', 'add_archive_columns_to_audience_structures',
+            'make_campaign_sender_fields_nullable', 'create_campaign_audiences_table', 'create_campaign_sends_table', 'allow_skipped_campaign_sends',
+            'create_subscriber_sub_group_pivot_table', 'record_private_audience_member_source', 'add_newsletter_engagement_segments',
+            'create_organisation_subscriber_opt_outs'] as $suffix) {
+            (require glob(database_path("migrations/*_{$suffix}.php"))[0])->up();
+        }
+        $product = Product::findOrFail($this->product);
+        $product->update(['primary_collection_handle' => 'issues', 'blueprint_handle' => 'alpha']);
+        $foreign = Product::create(['organisation_id' => $this->org, 'name' => 'Foreign', 'slug' => 'foreign',
+            'product_type' => 'newsletter', 'primary_collection_handle' => 'issues', 'blueprint_handle' => 'other']);
+        DB::table('collections')->insert(['handle' => 'issues', 'title' => 'Issues', 'settings' => '{}']);
+        DB::table('blueprints')->insert(['namespace' => 'collections.issues', 'handle' => 'alpha',
+            'data' => json_encode(\Symfony\Component\Yaml\Yaml::parseFile(resource_path('newsletter/standard-issue.yaml')), JSON_THROW_ON_ERROR)]);
+        $group = DB::table('subscriber_groups')->insertGetId(['organisation_id' => $this->org, 'product_id' => $product->id,
+            'collection_handle' => 'issues', 'name' => 'Readers', 'slug' => 'readers']);
+        $segment = DB::table('subscriber_sub_groups')->insertGetId(['subscriber_group_id' => $group, 'name' => 'Weekly', 'slug' => 'weekly']);
+        $subscriber = DB::table('subscribers')->insertGetId(['email' => 'reader@example.test']);
+        DB::table('subscriber_sub_group')->insert(['subscriber_id' => $subscriber, 'subscriber_sub_group_id' => $segment]);
+        $eligible = DB::table('subscribers')->insertGetId(['email' => 'eligible@example.test']);
+        DB::table('subscriber_sub_group')->insert(['subscriber_id' => $eligible, 'subscriber_sub_group_id' => $segment]);
+        $this->recipient->email('delivery-'.Str::uuid().'@example.test')->save();
+        try {
+            $code = $this->team->invite($this->admin, $this->org, $product->id, $this->recipient->email(), 'editor');
+            $this->team->accept($this->recipient, $code);
+            $this->actingAs($this->recipient);
+            $issue = ['title' => 'Weekly issue', 'body' => 'First paragraph.'];
+            $this->post(route('team.entry.create', $foreign), $issue)->assertForbidden();
+            $this->post(route('team.entry.create', $product), $issue)->assertRedirect();
+            $entry = \App\Models\EntryModel::sole();
+            $this->assertFalse($entry->published);
+            $this->assertSame('<p>First paragraph.</p>', $entry->data['content']);
+            $this->patch(route('team.entry.title', [$product, $entry->id]), ['title' => 'New title', 'body' => 'Price < cost'])
+                ->assertRedirect();
+            $this->assertSame('<p>Price &lt; cost</p>', $entry->fresh()->data['content']);
+            $draft = ['entry' => $entry->id, 'group' => $group, 'name' => 'Weekly', 'subject' => 'This week'];
+            $create = route('team.campaign.draft', $product);
+            $this->post($create, $draft)->assertRedirect();
+            $campaign = \App\Models\Campaign::sole();
+            $url = route('team.campaign.delivery', [$product, $campaign->id]);
+            $send = ['group' => $group, 'action' => 'send', 'confirm' => '1'];
+            $this->postJson($url, $send)->assertUnprocessable();
+            $this->post(route('team.entry.publish', [$product, $entry->id]), ['confirm' => '1'])->assertRedirect();
+            $this->assertTrue($entry->fresh()->published);
+            $this->postJson($url, array_merge($send, ['confirm' => 0]))->assertUnprocessable();
+            $this->postJson($url, array_merge($send, ['group' => $group + 1]))->assertUnprocessable();
+            $this->post(route('team.campaign.delivery', [$foreign, $campaign->id]), $send)->assertForbidden();
+            $this->actingAs($this->admin)->post($url, $send)->assertForbidden();
+            $this->postJson(cp_route('newsletter.campaigns.send', $campaign), ['send_confirmation' => true])->assertForbidden();
+            $this->putJson(cp_route('newsletter.campaigns.update', $campaign), ['action' => 'schedule'])->assertForbidden();
+            $this->actingAs($this->recipient)->post($url, $send)->assertRedirect();
+            $this->post($url, $send)->assertConflict();
+            \Illuminate\Support\Facades\Queue::assertPushed(\App\Jobs\Newsletter\DispatchCampaignJob::class, 1);
+            $job = new \App\Jobs\Newsletter\DispatchCampaignJob($campaign->id);
+            $job->handle(app(\App\Services\Newsletter\AudienceResolver::class));
+            $job->handle(app(\App\Services\Newsletter\AudienceResolver::class));
+            \Illuminate\Support\Facades\Queue::assertPushed(\App\Jobs\Newsletter\SendNewsletterEmailJob::class, 2);
+            $this->assertSame('sending', $campaign->fresh()->status);
+            $allowed = \App\Models\CampaignSend::where('subscriber_id', $eligible)->sole();
+            (new \App\Jobs\Newsletter\SendNewsletterEmailJob($allowed->id))->handle();
+            $this->assertSame('sent', $allowed->fresh()->status);
+            Mail::assertSent(\App\Mail\NewsletterMailable::class, fn ($mail) => $mail->hasTo('eligible@example.test'));
+            $delivery = \App\Models\CampaignSend::where('subscriber_id', $subscriber)->sole();
+            app(\App\Services\Newsletter\OrganisationMailOptOut::class)->set($this->org, $subscriber, true);
+            (new \App\Jobs\Newsletter\SendNewsletterEmailJob($delivery->id))->handle();
+            $this->assertSame('skipped', $delivery->fresh()->status);
+
+            $this->post($create, $draft)->assertRedirect();
+            $next = \App\Models\Campaign::latest('id')->first();
+            $scheduled = array_merge($send, ['action' => 'schedule', 'scheduled_at' => now()->addHour()->format('Y-m-d\TH:i')]);
+            $this->post(route('team.campaign.delivery', [$product, $next->id]), $scheduled)->assertRedirect();
+            $this->assertSame('scheduled', $next->fresh()->status);
+            $job = new \App\Jobs\Newsletter\DispatchCampaignJob($next->id);
+            $job->handle(app(\App\Services\Newsletter\AudienceResolver::class));
+            $this->assertSame('scheduled', $next->fresh()->status);
+            $userId = DB::table('team_product_grants')->value('user_id');
+            $this->team->disable($this->admin, $this->org, $userId);
+            $renewed = $this->team->invite($this->admin, $this->org, $product->id, $this->recipient->email(), 'editor');
+            $this->team->accept($this->recipient, $renewed);
+            $this->travel(2)->hours();
+            $job->handle(app(\App\Services\Newsletter\AudienceResolver::class));
+            $this->assertSame('cancelled', $next->fresh()->status);
+
+            $this->post($create, $draft)->assertRedirect();
+            $scheduledCampaign = \App\Models\Campaign::latest('id')->first();
+            $scheduled['scheduled_at'] = now()->addHour()->format('Y-m-d\TH:i');
+            $this->post(route('team.campaign.delivery', [$product, $scheduledCampaign->id]), $scheduled)->assertRedirect();
+            $this->travel(2)->hours();
+            $this->artisan('campaigns:dispatch-scheduled')->assertSuccessful();
+            $this->assertSame('scheduled', $scheduledCampaign->fresh()->status);
+            (new \App\Jobs\Newsletter\DispatchCampaignJob($scheduledCampaign->id))->handle(app(\App\Services\Newsletter\AudienceResolver::class));
+            $this->assertSame('sending', $scheduledCampaign->fresh()->status);
+            $remaining = $scheduledCampaign->sends()->sole();
+            config(['platform.organisation_team_enabled' => false]);
+            (new \App\Jobs\Newsletter\SendNewsletterEmailJob($remaining->id))->handle();
+            $this->assertSame('skipped', $remaining->fresh()->status);
+            Mail::assertSentCount(1);
+        } finally {
+            $this->recipient->delete();
+        }
+    }
+
     public function test_product_workspace_confines_draft_changes_and_editorial_views_to_current_grants(): void
     {
-        foreach (['create_email_templates_table', 'create_subscriber_sub_groups_table', 'create_product_forms_table',
+        foreach (['create_campaign_audiences_table', 'create_email_templates_table', 'create_subscriber_sub_groups_table', 'create_product_forms_table',
             'add_ownership_columns_to_product_owned_records', 'add_private_newsletter_audiences', 'add_collection_handle_to_subscriber_groups_table',
             'add_archive_columns_to_audience_structures'] as $suffix) {
             (require glob(database_path("migrations/*_{$suffix}.php"))[0])->up();
@@ -380,7 +513,7 @@ class OrganisationTeamTest extends TestCase
         $this->recipient->assignRole('scoped_operator');
         $this->team->accept($this->recipient, $this->invite());
         $this->actingAs($this->recipient)->get(route('team.product', $product))->assertOk()->assertSee('March')
-            ->assertSee('alpha-story')->assertDontSee('foreign-story')->assertDontSee('Foreign issue')->assertDontSee('Readers');
+            ->assertSee('alpha-story')->assertDontSee('foreign-story')->assertDontSee('Foreign issue')->assertDontSee('Save description');
         $this->get(route('team.entry', [$product, $entry->id]))->assertOk()->assertSee('Alpha story');
         $this->get(cp_route('collections.entries.edit', ['news', $entry->id]))->assertRedirect(route('team.entry', [$product, $entry->id]));
         $this->getJson(cp_route('collections.entries.edit', ['news', $foreignEntry->id]))->assertForbidden();

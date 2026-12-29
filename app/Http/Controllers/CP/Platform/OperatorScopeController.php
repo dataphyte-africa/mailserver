@@ -34,7 +34,7 @@ class OperatorScopeController
                 ->whereColumn('products.organisation_id', 'invitations.organisation_id')
                 ->where('products.status', 'active')->where('organisations.status', 'active')
                 ->where('admins.status', 'active')->where('admins.scope_role', 'organisation_admin')
-                ->where('invitations.status', 'pending')->where('invitations.expires_at', '>', now())
+                ->where('invitations.role', OrganisationTeam::EDITOR)->where('invitations.status', 'pending')->where('invitations.expires_at', '>', now())
                 ->distinct()->orderBy('invitations.email')->get(['invitations.email', 'organisations.name as organisation'])
                 ->reject(fn ($invite) => $existingEmails->has($invite->email));
         }

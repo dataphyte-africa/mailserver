@@ -54,6 +54,18 @@ class DispatchCampaignJob implements ShouldQueue
             return;
         }
 
+        if ($campaign->team_delivery !== null) {
+            $due = Campaign::whereKey($campaign->id)->due();
+            if (! app(\App\Services\Platform\EditorCampaignDelivery::class)->eligible($campaign)) {
+                $due->update(['status' => 'cancelled']);
+                return;
+            }
+            // Immediate dispatch and the scheduler may enqueue the same campaign.
+            if (! $due->update(['status' => 'sending', 'sent_at' => now()])) {
+                return;
+            }
+        }
+
         $template = $campaign->product;
         if ($campaign->audience_scope === 'organisation_private') {
             if (! $template || (int) $template->organisation_id !== (int) $campaign->organisation_id) {
@@ -68,10 +80,12 @@ class DispatchCampaignJob implements ShouldQueue
         }
 
         // Mark as sending immediately to prevent double dispatch
-        $campaign->update(['status' => 'sending', 'sent_at' => now()]);
+        if ($campaign->team_delivery === null) {
+            $campaign->update(['status' => 'sending', 'sent_at' => now()]);
+        }
 
         try {
-            $subscribers = $resolver->resolve($campaign->load('audiences'));
+            $subscribers = $resolver->resolve($campaign->loadMissing('audiences'));
 
             if ($subscribers->isEmpty()) {
                 Log::warning("DispatchCampaignJob: campaign {$campaign->id} resolved 0 subscribers");

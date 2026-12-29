@@ -24,6 +24,10 @@ class DispatchScheduledCampaigns extends Command
             DispatchCampaignJob::dispatch($campaign->id)
                 ->onQueue('campaigns');
 
+            if ($campaign->team_delivery !== null) {
+                // The worker atomically claims editor-authorized campaigns.
+                continue;
+            }
             $campaign->forceFill([
                 'status'  => 'sending',
                 'sent_at' => now(),

@@ -24,6 +24,12 @@ class EnforceCpCollectionOwnership
             return $next($request);
         }
 
+        if (config('platform.organisation_team_enabled') && ! $request->isMethodSafe()
+            && $request->routeIs('statamic.cp.newsletter.campaigns.*', 'statamic.cp.collections.entries.*')
+            && $this->scope->managerOrganisationId($request->user()) !== null) {
+            abort(403);
+        }
+
         // Product invitations authorize only the separate assigned-products workspace.
         // Keep existing delegated organisations available to shared identities.
         $actor = $request->user();

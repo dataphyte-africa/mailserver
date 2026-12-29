@@ -30,7 +30,12 @@ Route::middleware([\App\Http\Middleware\OrganisationTeamEnabled::class, 'auth'])
     Route::prefix('organisation-team/products/{product}')->group(function () {
         Route::get('/', [TeamProductController::class, 'show'])->name('team.product');
         Route::get('/entries/{entry}', [TeamProductController::class, 'entry'])->whereUuid('entry')->name('team.entry');
-        Route::patch('/entries/{entry}/title', [TeamProductController::class, 'title'])->whereUuid('entry')->name('team.entry.title');
+        Route::patch('/entries/{entry}/title', [TeamProductController::class, 'updateIssue'])->whereUuid('entry')->name('team.entry.title');
+        Route::post('/entries', [TeamProductController::class, 'createIssue'])->name('team.entry.create');
+        Route::post('/entries/{entry}/publish', [TeamProductController::class, 'updateIssue'])->whereUuid('entry')->name('team.entry.publish');
+        Route::post('/campaigns', [\App\Http\Controllers\CP\Platform\EditorCampaignController::class, 'draft'])->name('team.campaign.draft');
+        Route::post('/campaigns/{record}/delivery', [\App\Http\Controllers\CP\Platform\EditorCampaignController::class, 'deliver'])
+            ->whereNumber('record')->name('team.campaign.delivery');
         Route::post('/banner-overrides', [\App\Http\Controllers\CP\Platform\ProductBannerController::class, 'teamOverride'])
             ->middleware('throttle:20,1')->name('team.assets.upload');
         Route::patch('/campaigns/{record}/subject', [TeamProductController::class, 'update'])->whereNumber('record')->name('team.campaign.subject');

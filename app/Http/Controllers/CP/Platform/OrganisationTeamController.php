@@ -28,7 +28,7 @@ class OrganisationTeamController
     {
         $team->admin($request->user(), $organisation);
         $data = $request->validate(['email' => ['required', 'email', 'max:255'], 'product_id' => ['required', 'integer'],
-            'role' => ['required', Rule::in(OrganisationTeam::ROLES)]]);
+            'role' => ['required', Rule::in(['editor'])]]);
         $token = $team->invite($request->user(), $organisation, $data['product_id'], $data['email'], $data['role']);
 
         return response()->view('platform.cp.team.issued', compact('token'))->header('Cache-Control', 'no-store');
@@ -48,9 +48,13 @@ class OrganisationTeamController
         return redirect(cp_route('org-team.index', $organisation));
     }
 
-    public function workspace(Request $request, OrganisationTeam $team)
+    public function workspace(Request $request, OrganisationTeam $team, \App\Services\Platform\CpOperatorScope $scope)
     {
-        return response()->view('platform.cp.team.workspace', ['products' => $team->assignedProducts($request->user())->get()])
+        $managed = $team->managedProducts($request->user())->get();
+        return response()->view('platform.cp.team.workspace', [
+            'managerOrganisation' => $scope->managerOrganisationId($request->user()),
+            'products' => $managed->concat($team->assignedProducts($request->user())->get())->unique('id'),
+        ])
             ->header('Cache-Control', 'no-store');
     }
 

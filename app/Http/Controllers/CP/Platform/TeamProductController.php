@@ -4,11 +4,15 @@ namespace App\Http\Controllers\CP\Platform;
 
 use App\Models\EntryModel;
 use App\Models\Product;
+use App\Services\Newsletter\NewsletterEntryProduct;
 use App\Services\Platform\TeamProductAccess;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Statamic\Eloquent\Entries\Entry;
+use Statamic\Facades\Collection;
+use Statamic\Facades\Entry as Entries;
 
 class TeamProductController
 {
@@ -17,15 +21,20 @@ class TeamProductController
         $grant = $access->assignment($request->user(), $product);
         $entries = $access->allows($grant, 'entries.view')
             ? $access->entries($product)->orderBy('slug')->simplePaginate(25, ['id', 'slug', 'published'], 'entries') : null;
-        $campaigns = $access->campaigns($product)->orderBy('id')->simplePaginate(25, ['id', 'name', 'subject', 'status'], 'campaigns');
+        $campaigns = $access->campaigns($product)->orderBy('id')->simplePaginate(25, ['id', 'name', 'subject', 'status', 'entry_id'], 'campaigns');
         $audiences = $access->allows($grant, 'audiences.manage_description')
             ? $access->audiences($product)->orderBy('id')->simplePaginate(25, ['id', 'name', 'description'], 'audiences') : null;
         $forms = $access->allows($grant, 'forms.manage_headline')
             ? $access->forms($product)->orderBy('id')->simplePaginate(25, ['id', 'name', 'headline'], 'forms') : null;
+        $deliver = $access->allows($grant, 'campaigns.deliver');
+        $deliveryGroups = $deliver ? $access->audiences($product)->orderBy('name')->pluck('name', 'id') : collect();
+        if ($deliver) {
+            $campaigns->getCollection()->load('audiences');
+        }
         $uploadBanner = $access->allows($grant, 'assets.upload_override');
         $editSubject = $access->allows($grant, 'campaigns.edit_subject');
 
-        return response()->view('platform.cp.team.product', compact('product', 'entries', 'campaigns', 'audiences', 'forms', 'editSubject', 'uploadBanner'))
+        return response()->view('platform.cp.team.product', compact('product', 'entries', 'campaigns', 'audiences', 'forms', 'editSubject', 'uploadBanner', 'deliver', 'deliveryGroups'))
             ->header('Cache-Control', 'no-store');
     }
 
@@ -35,27 +44,98 @@ class TeamProductController
         abort_unless($access->allows($grant, 'entries.view'), 403);
         $record = $access->entries($product)->whereKey($entry)->firstOrFail(['slug', 'data', 'published']);
 
+        $publish = $access->allows($grant, 'entries.publish');
+        $deliveryGroups = $publish ? $access->audiences($product)->orderBy('name')->pluck('name', 'id') : collect();
+        $body = $publish ? $this->paragraphText($record) : null;
+        $editBody = $publish && $body !== null;
         $editTitle = ! $record->published && $access->allows($grant, 'entries.edit_title');
 
-        return response()->view('platform.cp.team.entry', compact('product', 'entry', 'record', 'editTitle'))->header('Cache-Control', 'no-store');
+        return response()->view('platform.cp.team.entry', compact('product', 'entry', 'record', 'editTitle', 'publish', 'deliveryGroups', 'body', 'editBody'))->header('Cache-Control', 'no-store');
     }
 
-    public function title(Request $request, Product $product, string $entry, TeamProductAccess $access): RedirectResponse
+    public function createIssue(Request $request, Product $product, TeamProductAccess $access): RedirectResponse
+    {
+        $id = DB::transaction(function () use ($request, $product, $access) {
+            $product = Product::whereKey($product->id)->lockForUpdate()->firstOrFail();
+            abort_unless($access->allows($access->assignment($request->user(), $product, lock: true), 'entries.publish'), 403);
+            $owner = app(NewsletterEntryProduct::class)->find((string) $product->primary_collection_handle, $product->blueprint_handle);
+            abort_unless($owner?->is($product), 409);
+            $collection = Collection::findByHandle($product->primary_collection_handle);
+            abort_unless($collection && $collection->entryBlueprints()->contains(fn ($blueprint) => $blueprint->handle() === $product->blueprint_handle)
+                && ! $collection->structure() && ! $collection->autoGeneratesTitles(), 409);
+            $data = $request->validate(['title' => 'required|string|max:255', 'body' => 'required|string|max:50000']);
+            $site = $collection->sites()->first();
+            abort_unless($site, 409);
+            $item = Entries::make()->collection($collection)->blueprint($product->blueprint_handle)
+                ->locale($site)->slug(Str::slug($data['title']).'-'.Str::lower(Str::random(12)))
+                ->published(false)->data(['title' => $data['title'], 'content' => $this->paragraphs($data['body']), 'author' => $request->user()->id()]);
+            if ($item->blueprint()->hasField('subject')) {
+                $item->set('subject', $data['title']);
+            }
+            abort_if($item->revisionsEnabled(), 409);
+            if ($collection->dated()) {
+                $item->date(now());
+            }
+            abort_unless($item->save(), 409);
+            return $item->id();
+        });
+
+        return redirect()->route('team.entry', [$product, $id]);
+    }
+
+    public function updateIssue(Request $request, Product $product, string $entry, TeamProductAccess $access): RedirectResponse
     {
         DB::transaction(function () use ($request, $product, $entry, $access) {
             $product = Product::whereKey($product->id)->lockForUpdate()->firstOrFail();
             $grant = $access->assignment($request->user(), $product, lock: true);
-            abort_unless($access->allows($grant, 'entries.edit_title'), 403);
+            $publish = $request->routeIs('team.entry.publish');
+            abort_unless($access->allows($grant, $publish ? 'entries.publish' : 'entries.edit_title'), 403);
             $record = $access->entries($product)->whereKey($entry)->where('published', false)->lockForUpdate()->firstOrFail();
             $item = Entry::fromModel($record);
             // Statamic propagates saves to localizations. Those and revision workflows need separate authorization.
             abort_if($item->revisionsEnabled() || $item->collection()->autoGeneratesTitles()
                 || $item->collection()->structure() || EntryModel::where('origin_id', $entry)->lockForUpdate()->first(), 409);
-            $data = $request->validate(['title' => ['required', 'string', 'max:255']]);
+            if ($publish) {
+                $request->validate(['confirm' => 'required|accepted']);
+                $values = $item->data()->all();
+                $values['slug'] = $item->slug();
+                if ($item->collection()->dated()) {
+                    $values['date'] = $item->date()?->copy();
+                }
+                $item->blueprint()->fields()->addValues($values)->preProcess()->validate();
+                abort_unless($item->publish(['user' => $request->user()]), 409);
+                return;
+            }
+            $data = $request->validate(['title' => ['required', 'string', 'max:255'], 'body' => ['sometimes', 'nullable', 'string', 'max:50000']]);
+            if (array_key_exists('body', $data)) {
+                abort_unless($access->allows($grant, 'entries.publish') && $this->paragraphText($record) !== null, 403);
+                $item->set('content', $this->paragraphs($data['body'] ?? ''));
+            }
             abort_unless($item->set('title', $data['title'])->save(), 409);
         });
 
         return redirect()->route('team.entry', [$product, $entry]);
+    }
+
+    // Newsletter blueprints store Bard content as HTML and the mail renderer consumes HTML.
+    private function paragraphs(string $body): string
+    {
+        return implode('', array_map(fn ($line) => '<p>'.e($line).'</p>', preg_split('/\R/u', $body)));
+    }
+
+    private function paragraphText(EntryModel $record): ?string
+    {
+        $html = $record->data['content'] ?? '';
+        if ($html === '') {
+            return '';
+        }
+        if (! is_string($html) || ! preg_match_all('~<p>([^<>]*)</p>~u', $html, $matches)) {
+            return null;
+        }
+        $body = implode("\n", array_map(fn ($text) => html_entity_decode($text, ENT_QUOTES | ENT_HTML5, 'UTF-8'), $matches[1]));
+
+        // Preserve existing markup unless the plain-text editor can reproduce it exactly.
+        return $this->paragraphs($body) === $html ? $body : null;
     }
 
     public function update(Request $request, Product $product, int $record, TeamProductAccess $access): RedirectResponse

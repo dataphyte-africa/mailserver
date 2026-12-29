@@ -13,19 +13,26 @@ use Statamic\Contracts\Auth\User;
 class TeamProductAccess
 {
     private const CAPABILITIES = [
-        'entries.edit_title' => ['editor', 'manager'],
-        'entries.view' => ['editor', 'manager', 'reviewer', 'approver'],
-        'assets.upload_override' => ['editor', 'manager'],
-        'campaigns.edit_subject' => ['editor', 'manager'],
-        'audiences.manage_memberships' => ['manager'],
-        'audiences.manage_description' => ['manager'],
-        'forms.manage_headline' => ['manager'],
+        'entries.publish' => [OrganisationTeam::EDITOR],
+        'campaigns.deliver' => [OrganisationTeam::EDITOR],
+        'entries.edit_title' => [OrganisationTeam::EDITOR, 'editor', 'manager'],
+        'entries.view' => [OrganisationTeam::EDITOR, 'editor', 'manager', 'reviewer', 'approver'],
+        'assets.upload_override' => [OrganisationTeam::EDITOR, 'editor', 'manager'],
+        'campaigns.edit_subject' => [OrganisationTeam::EDITOR, 'editor', 'manager'],
+        'audiences.manage_memberships' => ['organisation_admin', 'manager'],
+        'audiences.manage_description' => ['organisation_admin', 'manager'],
+        'forms.manage_headline' => ['organisation_admin', 'manager'],
     ];
 
     public function __construct(private OrganisationTeam $team) {}
 
     public function assignment(User $user, Product $product, bool $lock = false): object
     {
+        $managers = $this->team->managedProducts($user)->where('products.id', $product->id);
+        $manager = ($lock ? $managers->lockForUpdate() : $managers)->first();
+        if ($manager) {
+            return $manager;
+        }
         $query = $this->team->assignedProducts($user)->where('products.id', $product->id)
             ->where('products.organisation_id', $product->organisation_id);
         $grant = ($lock ? $query->lockForUpdate() : $query)->first();

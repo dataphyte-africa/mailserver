@@ -57,10 +57,15 @@ class CpOperatorScope
             return true;
         }
 
-        $user = $this->identity->resolve($operator);
+        return $this->managerOrganisationId($operator) === (int) $organisation->id;
+    }
 
-        return $user && $this->activeOrganisationId($operator) === (int) $organisation->id
-            && $this->scopes->hasOrganisationScope($user, $organisation->id, ['organisation_admin']);
+    public function managerOrganisationId(?Authenticatable $operator): ?int
+    {
+        $active = $this->activeOrganisationId($operator);
+        $user = $active === null ? null : $this->identity->resolve($operator);
+
+        return $user && $this->scopes->hasOrganisationScope($user, $active, ['organisation_admin']) ? $active : null;
     }
 
     public function productIds(?Authenticatable $operator): array

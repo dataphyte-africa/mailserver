@@ -41,10 +41,8 @@ class FormDataCollectionServiceProvider extends ServiceProvider
                 ->icon('forms');
 
             $scope = app(CpOperatorScope::class);
-            $orgId = config('platform.organisation_team_enabled') ? $scope->activeOrganisationId(User::current()) : null;
-            if ($orgId && app(\App\Contracts\Authorization\StatamicUserIdentityBridgeInterface::class)
-                ->resolve(User::current())?->activeOrganisationScopes()->where('organisation_id', $orgId)
-                ->where('scope_role', 'organisation_admin')->exists()) {
+            $orgId = config('platform.organisation_team_enabled') ? $scope->managerOrganisationId(User::current()) : null;
+            if ($orgId) {
                 $nav->content('Organisation Team')->section('Settings')->url(cp_route('org-team.index', $orgId))->icon('users');
             }
 

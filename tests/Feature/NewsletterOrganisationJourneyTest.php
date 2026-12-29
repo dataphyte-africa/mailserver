@@ -50,6 +50,7 @@ class NewsletterOrganisationJourneyTest extends TestCase
     public function test_publisher_journey(string $name, ?string $configuredCollection): void
     {
         $this->withoutMiddleware(CountUsers::class);
+        $this->withoutVite();
         Mail::fake();
         Queue::fake();
         $website = 'https://publisher.example.test';
@@ -67,6 +68,8 @@ class NewsletterOrganisationJourneyTest extends TestCase
         $foreignGroup = app(NewsletterProductSetup::class)->create($foreign, 'Other publication', 'News')->subscriberGroups()->sole();
         $operator = User::make()->id((string) Str::uuid())->email(Str::uuid().'@example.test')->assignRole('scoped_operator');
         $operator->save();
+        $editor = User::make()->id((string) Str::uuid())->email(Str::uuid().'@example.test');
+        $editor->save();
         try {
             $this->put(cp_route('operator-scopes.update', $operator->id()), [
                 'organisation_ids' => [$org->id], 'admin_organisation_ids' => [$org->id],
@@ -83,10 +86,14 @@ class NewsletterOrganisationJourneyTest extends TestCase
             $choice = $group->subGroups()->sole()->id;
             $form = $this->publishSignupForm($org, $group->id, $website);
             $reader = $this->exerciseSubscriberLifecycle($org, $product, $form, $choice, $foreignGroup, $website);
-            $entry = $this->writeIssue($product, $operator, $super);
-            $this->actingAs($operator);
-            $this->sendAndRetry($product, $entry, $reader, $configuredCollection);
+            $token = $this->post(cp_route('org-team.invite', $org->id), [
+                'role' => 'editor', 'product_id' => $product->id, 'email' => $editor->email(),
+            ])->assertOk()->viewData('token');
+            $this->actingAs($editor)->post(route('team.accept'), ['invitation_code' => $token])->assertRedirect();
+            $entry = $this->writeIssue($product);
+            $this->sendAndRetry($product, $entry, $reader, $configuredCollection, $super);
         } finally {
+            $editor->delete();
             $operator->delete();
         }
     }
@@ -151,30 +158,29 @@ class NewsletterOrganisationJourneyTest extends TestCase
         return $reader;
     }
 
-    private function writeIssue(Product $product, $operator, $super): EntryModel
+    private function writeIssue(Product $product): EntryModel
     {
-        $collection = $product->primary_collection_handle;
-        $editor = cp_route('collections.entries.create', [$collection, 'default', 'blueprint' => $product->blueprint_handle]);
-        if (! $operator->hasPermission("create {$collection} entries")) {
-            $this->get($editor)->assertRedirect();
-            $this->actingAs($super);
-        }
-        $this->get($editor)->assertOk();
-        $this->postJson(cp_route('collections.entries.store', [$collection, 'default']), [
-            '_blueprint' => $product->blueprint_handle, 'title' => 'Spring issue', 'subject' => 'Spring reporting',
-            'date' => now()->utc()->format('Y-m-d\TH:i:s.v\Z'), 'slug' => 'spring', 'published' => true,
-            'content' => [['type' => 'paragraph', 'content' => [['type' => 'text', 'text' => 'Spring reporting.']]]],
-        ])->assertSuccessful();
-        return EntryModel::where('collection', $collection)->where('blueprint', $product->blueprint_handle)->sole();
+        $this->post(route('team.entry.create', $product), [
+            'title' => 'Spring issue', 'body' => 'Spring reporting.',
+        ])->assertSessionHasNoErrors()->assertRedirect();
+        $entry = EntryModel::where('collection', $product->primary_collection_handle)->where('blueprint', $product->blueprint_handle)->sole();
+        $this->assertFalse($entry->published);
+        $this->post(route('team.entry.publish', [$product, $entry->id]), ['confirm' => 1])->assertSessionHasNoErrors()->assertRedirect();
+        $this->assertTrue($entry->fresh()->published);
+        return $entry;
     }
 
-    private function sendAndRetry(Product $product, EntryModel $entry, Subscriber $reader, ?string $configuredCollection): void
+    private function sendAndRetry(Product $product, EntryModel $entry, Subscriber $reader, ?string $configuredCollection, $super): void
     {
         $collection = $product->primary_collection_handle;
-        $this->post(cp_route('newsletter.campaigns.store'), ['product_id' => $product->id, 'collection' => $collection,
-            'entry_id' => (string) $entry->id, 'name' => 'Spring send', 'subject' => 'Spring reporting',
-            'action' => 'send', 'send_confirmation' => 1, 'send_to_all' => 1])->assertSessionHasNoErrors()->assertRedirect();
+        $group = $product->subscriberGroups()->sole();
+        $this->post(route('team.campaign.draft', $product), [
+            'entry' => $entry->id, 'group' => $group->id, 'name' => 'Spring send', 'subject' => 'Spring reporting',
+        ])->assertSessionHasNoErrors()->assertRedirect();
         $campaign = Campaign::where('product_id', $product->id)->sole();
+        $this->post(route('team.campaign.delivery', [$product, $campaign->id]), [
+            'group' => $group->id, 'action' => 'send', 'confirm' => 1,
+        ])->assertSessionHasNoErrors()->assertRedirect();
         Queue::assertPushed(DispatchCampaignJob::class);
         (new DispatchCampaignJob($campaign->id))->handle(app(AudienceResolver::class));
         $sends = $campaign->sends()->orderBy('id')->get();
@@ -183,7 +189,7 @@ class NewsletterOrganisationJourneyTest extends TestCase
         (new SendNewsletterEmailJob($sends[1]->id))->failed(new \RuntimeException('421 Daily limit exceeded'));
         $finalizer = app(CampaignFinalizer::class);
         $this->assertSame('partial', $finalizer->finalize($campaign->fresh()));
-        $this->post(cp_route('newsletter.campaigns.retry-failed', $campaign))->assertRedirect();
+        $this->actingAs($super)->post(cp_route('newsletter.campaigns.retry-failed', $campaign))->assertRedirect();
         Queue::assertPushed(ResumeFailedCampaignSendsJob::class);
         (new ResumeFailedCampaignSendsJob($campaign->id))->handle(app(CampaignSendRetryService::class));
         $this->assertSame('sent', $sends[0]->fresh()->status);
