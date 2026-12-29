@@ -11,6 +11,7 @@ use App\Models\Subscriber;
 use App\Models\WebhookLog;
 use App\Services\Platform\CpOperatorScope;
 use App\Services\Newsletter\AudienceGrowthService;
+use Illuminate\Support\Facades\Cache;
 use Statamic\Widgets\Widget;
 
 /**
@@ -33,58 +34,64 @@ class NewsletterWidget extends Widget
         $days       = (int) ($this->config('days', 30));
         $collection = $this->config('collection', null);
 
-        // Recent campaigns
-        $recentCampaigns = $scope->campaignQuery($operator)
-            ->when($collection, fn ($q) => $q->where('collection', $collection))
-            ->whereIn('status', ['sent', 'sending', 'scheduled'])
-            ->orderByDesc('updated_at')
-            ->limit(5)
-            ->withCount([
-                'sends',
-                'sends as opened_count' => fn ($q) => $q->whereNotNull('opened_at'),
-                'sends as clicked_count' => fn ($q) => $q->whereNotNull('clicked_at'),
-            ])
-            ->get();
+        $subscriberQuery = $scope->subscriberQuery($operator);
+        $campaignQuery = $scope->campaignQuery($operator);
+        $cacheKey = 'newsletter:widget:v2:'.hash('sha256', serialize([
+            $operator?->getAuthIdentifier(), $scope->isSuper($operator), $days, $collection,
+            $subscriberQuery->toSql(), $subscriberQuery->getBindings(),
+            $campaignQuery->toSql(), $campaignQuery->getBindings(),
+        ]));
+        $data = Cache::remember($cacheKey, 60, function () use ($scope, $operator, $days, $collection, $subscriberQuery) {
 
-        // Period totals
-        $periodQuery = CampaignSend::query()
-            ->where('sent_at', '>=', now()->subDays($days))
-            ->when(! $scope->isSuper($operator), fn ($q) => $q->whereHas('campaign', fn ($campaign) => $scope->restrictCampaigns($campaign, $operator)))
-            ->when($collection, fn ($q) => $q->whereHas(
-                'campaign', fn ($cq) => $cq->where('collection', $collection)
-            ));
+            // Recent campaigns
+            $recentCampaigns = $scope->campaignQuery($operator)
+                ->when($collection, fn ($q) => $q->where('collection', $collection))
+                ->whereIn('status', ['sent', 'sending', 'scheduled'])
+                ->orderByDesc('updated_at')
+                ->limit(5)
+                ->withCount([
+                    'sends',
+                    'sends as opened_count' => fn ($q) => $q->whereNotNull('opened_at'),
+                    'sends as clicked_count' => fn ($q) => $q->whereNotNull('clicked_at'),
+                ])
+                ->get();
 
-        $totals = (clone $periodQuery)
-            ->selectRaw('
-                COUNT(*) as sent,
-                SUM(status IN ("delivered","opened","clicked")) as delivered,
-                SUM(opened_at IS NOT NULL) as opened,
-                SUM(clicked_at IS NOT NULL) as clicked
-            ')
-            ->first();
+            // Period totals
+            $periodQuery = CampaignSend::query()
+                ->where('sent_at', '>=', now()->subDays($days))
+                ->when(! $scope->isSuper($operator), fn ($q) => $q->whereHas('campaign', fn ($campaign) => $scope->restrictCampaigns($campaign, $operator)))
+                ->when($collection, fn ($q) => $q->whereHas(
+                    'campaign', fn ($cq) => $cq->where('collection', $collection)
+                ));
 
-        // Subscriber counts
-        $subscriberStats = [
-            'pending'      => $scope->subscriberQuery($operator)->where('status', 'pending')->count(),
-            'active'       => $scope->subscriberQuery($operator)->where('status', 'active')->count(),
-            'unsubscribed' => $scope->subscriberQuery($operator)->where('status', 'unsubscribed')->count(),
-            'bounced'      => $scope->subscriberQuery($operator)->where('status', 'bounced')->count(),
-            'complained'   => $scope->subscriberQuery($operator)->where('status', 'complained')->count(),
-        ];
+            $totals = (clone $periodQuery)
+                ->selectRaw('
+                    COUNT(*) as sent,
+                    SUM(status IN ("delivered","opened","clicked")) as delivered,
+                    SUM(opened_at IS NOT NULL) as opened,
+                    SUM(clicked_at IS NOT NULL) as clicked
+                ')
+                ->first();
 
-        // Webhook health (last 24h)
-        $webhookFailed = $scope->isSuper($operator) ? WebhookLog::where('created_at', '>=', now()->subHours(24))
-            ->whereNotNull('error')
-            ->count() : 0;
+            // Subscriber counts
+            $counts = (clone $subscriberQuery)->selectRaw('status, COUNT(*) as total')->groupBy('status')->pluck('total', 'status');
+            $subscriberStats = collect(['pending', 'active', 'unsubscribed', 'bounced', 'complained'])
+                ->mapWithKeys(fn ($status) => [$status => (int) ($counts[$status] ?? 0)])->all();
 
-        $data = [
-            'days'             => $days,
-            'collection'       => $collection,
-            'recentCampaigns'  => $recentCampaigns,
-            'totals'           => $totals,
-            'subscriberStats'  => $subscriberStats,
-            'webhookFailed'    => $webhookFailed,
-        ];
+            // Webhook health (last 24h)
+            $webhookFailed = $scope->isSuper($operator) ? WebhookLog::where('created_at', '>=', now()->subHours(24))
+                ->whereNotNull('error')
+                ->count() : 0;
+
+            return [
+                'days'             => $days,
+                'collection'       => $collection,
+                'recentCampaigns'  => $recentCampaigns,
+                'totals'           => $totals,
+                'subscriberStats'  => $subscriberStats,
+                'webhookFailed'    => $webhookFailed,
+            ];
+        });
 
         if (! $scope->isSuper($operator)) {
             $organisationIds = $scope->organisationIds($operator);
