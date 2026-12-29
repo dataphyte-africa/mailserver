@@ -15,6 +15,8 @@ use App\Support\Platform\Domain\RequestContextResolver;
 
 return [
 
+    'organisation_team_enabled' => env('ORGANISATION_TEAM_ENABLED', false),
+
     'analytics' => [
         'driver' => env('ANALYTICS_DRIVER', 'database'),
 

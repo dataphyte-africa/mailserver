@@ -23,7 +23,13 @@ use Statamic\Facades\GlobalSet;
 | Landing page
 |--------------------------------------------------------------------------
 */
-Route::redirect('/login', '/');
+Route::middleware([\App\Http\Middleware\OrganisationTeamEnabled::class, 'auth'])->group(function () {
+    Route::get('/organisation-team', [\App\Http\Controllers\CP\Platform\OrganisationTeamController::class, 'workspace'])->name('team.workspace');
+    Route::post('/organisation-team/accept', [\App\Http\Controllers\CP\Platform\OrganisationTeamController::class, 'accept'])
+        ->middleware('throttle:10,1')->name('team.accept');
+});
+
+Route::redirect('/login', '/')->name('login');
 Route::redirect('/cp/auth/login', '/');
 
 Route::get('/tracking/click/{payload}', MailClickTrackingController::class)

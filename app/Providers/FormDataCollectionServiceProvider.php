@@ -8,6 +8,7 @@ use App\Http\Controllers\CP\Forms\ProductFormController;
 use App\Http\Controllers\CP\Forms\ProductFormSubmissionController;
 use App\Http\Controllers\CP\Platform\NewsletterSetupController;
 use App\Http\Controllers\CP\Platform\OperatorScopeController;
+use App\Http\Controllers\CP\Platform\OrganisationTeamController;
 use App\Http\Controllers\CP\Platform\OrganisationDomainController;
 use App\Http\Controllers\CP\Platform\OrganisationProfileController;
 use App\Http\Controllers\CP\Platform\ProductBannerController;
@@ -38,6 +39,14 @@ class FormDataCollectionServiceProvider extends ServiceProvider
                 ->section('Newsletter')
                 ->url(cp_route('subscription-forms.index'))
                 ->icon('forms');
+
+            $scope = app(CpOperatorScope::class);
+            $orgId = config('platform.organisation_team_enabled') ? $scope->activeOrganisationId(User::current()) : null;
+            if ($orgId && app(\App\Contracts\Authorization\StatamicUserIdentityBridgeInterface::class)
+                ->resolve(User::current())?->activeOrganisationScopes()->where('organisation_id', $orgId)
+                ->where('scope_role', 'organisation_admin')->exists()) {
+                $nav->content('Organisation Team')->section('Settings')->url(cp_route('org-team.index', $orgId))->icon('users');
+            }
 
             if (User::current()?->isSuper()) {
                 $nav->content('Application Forms')
@@ -151,6 +160,13 @@ class FormDataCollectionServiceProvider extends ServiceProvider
                 \Route::put('/{product}', [ProductBannerController::class, 'update'])->name('update');
                 \Route::get('/default', [ProductBannerController::class, 'default'])->name('default');
                 \Route::post('/one-time-upload', [ProductBannerController::class, 'uploadOverride'])->middleware('throttle:20,1')->name('upload-override');
+            });
+
+            \Route::middleware(\App\Http\Middleware\OrganisationTeamEnabled::class)->prefix('organisation-team/{organisation}')->where(['organisation' => '[0-9]+'])->name('org-team.')->group(function (): void {
+                \Route::get('/', [OrganisationTeamController::class, 'index'])->name('index');
+                \Route::post('/invitations', [OrganisationTeamController::class, 'invite'])->middleware('throttle:30,1')->name('invite');
+                \Route::delete('/invitations/{invite}', [OrganisationTeamController::class, 'revoke'])->whereNumber('invite')->name('revoke');
+                \Route::delete('/members/{member}', [OrganisationTeamController::class, 'disable'])->whereNumber('member')->name('disable');
             });
 
             \Route::prefix('operator-scopes')->name('operator-scopes.')->group(function (): void {

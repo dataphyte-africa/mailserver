@@ -355,8 +355,8 @@
         <form method="POST" action="{{ route('statamic.login') }}">
             @csrf
 
-            {{-- After login, go to CP --}}
-            <input type="hidden" name="redirect" value="/cp">
+            <input type="hidden" name="_redirect"
+                   value="{{ config('platform.organisation_team_enabled') && session('url.intended') === route('team.workspace') ? route('team.workspace') : cp_route('index') }}">
 
             <div class="form-group">
                 <label for="email">Email address</label>
