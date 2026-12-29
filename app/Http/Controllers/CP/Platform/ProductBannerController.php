@@ -6,10 +6,12 @@ use App\Models\Product;
 use App\Services\Newsletter\NewsletterBanner;
 use App\Services\Newsletter\NewsletterEntryProduct;
 use App\Services\Platform\CpOperatorScope;
+use App\Services\Platform\TeamProductAccess;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 
@@ -82,12 +84,33 @@ class ProductBannerController
         $product = $entryProduct->find($input['collection'], $input['blueprint']);
         abort_unless($product && in_array((int) $product->id, $this->scope->productIds($request->user()), true), 403);
 
+        return $this->storeOverride($request, $product);
+    }
+
+    public function teamOverride(Request $request, Product $product, TeamProductAccess $access): JsonResponse|RedirectResponse
+    {
+        $response = DB::transaction(function () use ($request, $product, $access) {
+            $grant = $access->assignment($request->user(), $product, lock: true);
+            abort_unless($access->allows($grant, 'assets.upload_override'), 403);
+            $request->validate(['banner' => ['required', 'image', 'mimes:png,jpg,jpeg,webp,gif', 'max:150']]);
+
+            return $this->storeOverride($request, $product);
+        });
+
+        return $request->expectsJson() ? $response : redirect()->route('team.product', $product)
+            ->with('team_banner_url', $response->getData()->url);
+    }
+
+    private function storeOverride(Request $request, Product $product): JsonResponse
+    {
         $file = $request->file('banner');
         $path = $file->storeAs(
             'product-branding/'.$product->id.'/newsletter-overrides',
             Str::uuid().'.'.$file->extension(),
             'public',
         );
+
+        abort_if($path === false, 500);
 
         return response()->json(['url' => url(Storage::disk('public')->url($path))]);
     }

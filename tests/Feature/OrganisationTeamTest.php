@@ -224,6 +224,136 @@ class OrganisationTeamTest extends TestCase
         $this->assertDatabaseHas('organisation_user_scope', ['organisation_id' => $other->id, 'scope_role' => 'organisation_operator', 'status' => 'active']);
     }
 
+    public function test_super_can_provision_a_roleless_sign_in_then_recipient_activates_and_accepts(): void
+    {
+        $email = 'onboarding-'.Str::uuid().'@example.test';
+        $token = $this->team->invite($this->admin, $this->org, $this->product, $email, 'analyst');
+        $super = User::make()->id((string) Str::uuid())->email('super@example.test')->set('super', true);
+        config(['statamic.editions.pro' => true]);
+        $this->actingAs($this->admin)->postJson(cp_route('users.store'), ['email' => $email])->assertForbidden();
+        $this->actingAs($super)->get(cp_route('operator-scopes.index'))->assertOk()->assertSee($email)->assertSee('Create sign-in');
+        try {
+            $response = $this->withSession(['statamic_elevated_session' => now()->timestamp])->postJson(cp_route('users.store'), [
+                'email' => $email, 'invitation' => ['send' => false],
+            ])->assertOk();
+            $account = User::findByEmail($email);
+            $this->assertFalse($account->isSuper());
+            $this->assertFalse($account->hasPermission('access cp'));
+            $this->assertDatabaseCount('team_product_grants', 0);
+            $activation = basename(parse_url($response->json('activationUrl'), PHP_URL_PATH));
+            auth()->logout();
+            $password = Str::random(32);
+            $this->post(route('statamic.account.activate.action'), [
+                'email' => $email, 'password' => $password, 'password_confirmation' => $password,
+                'token' => $activation, 'redirect' => route('team.workspace'),
+            ])->assertRedirect(route('team.workspace'));
+            $this->post(route('statamic.login'), ['email' => $email, 'password' => $password, '_redirect' => route('team.workspace')])
+                ->assertRedirect(route('team.workspace'));
+            $this->post(route('team.accept'), ['invitation_code' => $token])->assertRedirect(route('team.workspace'));
+            $this->assertDatabaseHas('team_product_grants', ['product_id' => $this->product, 'role' => 'analyst', 'active' => true]);
+            Mail::assertNothingOutgoing();
+        } finally {
+            User::findByEmail($email)?->delete();
+        }
+    }
+
+    public function test_product_banner_upload_uses_only_the_assigned_product_directory(): void
+    {
+        $disk = \Illuminate\Support\Facades\Storage::fake('public');
+        $other = Product::create(['organisation_id' => $this->org, 'name' => 'B', 'slug' => 'b', 'product_type' => 'newsletter']);
+        $this->team->accept($this->recipient, $this->invite());
+        $this->actingAs($this->recipient);
+        $image = \Illuminate\Http\UploadedFile::fake()->image('banner.png', 16, 16);
+        $this->postJson(route('team.assets.upload', $other), ['banner' => $image])->assertForbidden();
+        $this->postJson(route('team.assets.upload', $this->product), ['banner' => $image, 'product_id' => $other->id])->assertOk();
+        $files = $disk->allFiles();
+        $this->assertCount(1, $files);
+        $this->assertStringStartsWith('product-branding/'.$this->product.'/newsletter-overrides/', $files[0]);
+        DB::table('team_product_grants')->update(['role' => 'analyst']);
+        $this->postJson(route('team.assets.upload', $this->product), ['banner' => $image])->assertForbidden();
+        $this->assertCount(1, $disk->allFiles());
+    }
+
+    public function test_product_workspace_confines_draft_changes_and_editorial_views_to_current_grants(): void
+    {
+        foreach (['create_email_templates_table', 'create_subscriber_sub_groups_table', 'create_product_forms_table',
+            'add_ownership_columns_to_product_owned_records', 'add_private_newsletter_audiences', 'add_collection_handle_to_subscriber_groups_table',
+            'add_archive_columns_to_audience_structures'] as $suffix) {
+            (require glob(database_path("migrations/*_{$suffix}.php"))[0])->up();
+        }
+        $product = Product::findOrFail($this->product);
+        $product->update(['primary_collection_handle' => 'news', 'blueprint_handle' => 'alpha']);
+        $other = Product::create(['organisation_id' => $this->org, 'name' => 'Other product', 'slug' => 'other', 'product_type' => 'newsletter',
+            'primary_collection_handle' => 'news', 'blueprint_handle' => 'other']);
+        DB::table('collections')->insert(['handle' => 'news', 'title' => 'News', 'settings' => '{}']);
+        foreach (['alpha', 'other'] as $handle) {
+            DB::table('blueprints')->insert(['handle' => $handle, 'namespace' => 'collections.news', 'data' => '{"fields":[]}']);
+        }
+        $entry = \App\Models\EntryModel::create(['collection' => 'news', 'blueprint' => 'alpha', 'site' => 'default',
+            'slug' => 'alpha-story', 'published' => false, 'data' => ['title' => 'Alpha story']]);
+        $foreignEntry = \App\Models\EntryModel::create(['collection' => 'news', 'blueprint' => 'other', 'site' => 'default',
+            'slug' => 'foreign-story', 'published' => false, 'data' => ['title' => 'Foreign story']]);
+        $campaign = ['organisation_id' => $this->org, 'product_id' => $product->id, 'collection' => 'news', 'name' => 'March',
+            'subject' => 'Original subject', 'from_email' => 'fixture@example.test', 'from_name' => 'Fixture', 'entry_id' => $entry->id];
+        $id = DB::table('campaigns')->insertGetId($campaign);
+        $mismatch = DB::table('campaigns')->insertGetId(array_merge($campaign, ['entry_id' => $foreignEntry->id, 'name' => 'Foreign issue']));
+        $group = DB::table('subscriber_groups')->insertGetId(['organisation_id' => $this->org, 'product_id' => $product->id,
+            'collection_handle' => 'news', 'name' => 'Readers', 'slug' => 'readers']);
+        $form = DB::table('product_forms')->insertGetId(['organisation_id' => $this->org, 'product_id' => $product->id,
+            'name' => 'Signup', 'slug' => 'signup', 'mode' => 'subscription', 'template_family' => 'basic', 'field_definitions' => '[]', 'status' => 'draft']);
+
+        $this->recipient->assignRole('scoped_operator');
+        $this->team->accept($this->recipient, $this->invite());
+        $this->actingAs($this->recipient)->get(route('team.product', $product))->assertOk()->assertSee('March')
+            ->assertSee('alpha-story')->assertDontSee('foreign-story')->assertDontSee('Foreign issue')->assertDontSee('Readers');
+        $this->get(route('team.entry', [$product, $entry->id]))->assertOk()->assertSee('Alpha story');
+        $this->get(cp_route('collections.entries.edit', ['news', $entry->id]))->assertRedirect(route('team.entry', [$product, $entry->id]));
+        $this->getJson(cp_route('collections.entries.edit', ['news', $foreignEntry->id]))->assertForbidden();
+        $this->patchJson(cp_route('collections.entries.update', ['news', $entry->id]), ['published' => true])->assertForbidden();
+        $title = route('team.entry.title', [$product, $entry->id]);
+        $this->patch($title, ['title' => 'Renamed story', 'published' => true, 'blueprint' => 'other'])->assertRedirect(route('team.entry', [$product, $entry->id]));
+        $this->assertSame('Renamed story', $entry->fresh()->data['title']);
+        $this->assertFalse($entry->fresh()->published);
+        $this->assertSame('alpha', $entry->fresh()->blueprint);
+        $this->get(route('team.entry', [$product, $foreignEntry->id]))->assertNotFound();
+        $this->get(route('team.product', $other))->assertForbidden();
+        $url = route('team.campaign.subject', [$product, $id]);
+        $this->patch($url, ['subject' => 'Edited', 'status' => 'sent'])->assertRedirect(route('team.product', $product));
+        $this->assertDatabaseHas('campaigns', ['id' => $id, 'subject' => 'Edited', 'status' => 'draft']);
+        $this->patch(route('team.campaign.subject', [$product, $mismatch]), ['subject' => 'Wrong'])->assertNotFound();
+        $groupUrl = route('team.audience.description', [$product, $group]);
+        $formUrl = route('team.form.headline', [$product, $form]);
+        $this->patch($groupUrl, ['description' => 'Changed'])->assertForbidden();
+        $this->patch($formUrl, ['headline' => 'Changed'])->assertForbidden();
+
+        $grants = DB::table('team_product_grants')->where('product_id', $product->id);
+        $grants->update(['role' => 'manager']);
+        $this->get(route('team.product', $product))->assertOk()->assertSee('Readers')->assertSee('Signup');
+        $this->patch($groupUrl, ['description' => 'Changed', 'audience_scope' => 'organisation_private'])->assertRedirect();
+        $this->patch($formUrl, ['headline' => 'Changed', 'status' => 'published'])->assertRedirect();
+        $this->assertDatabaseHas('subscriber_groups', ['id' => $group, 'description' => 'Changed', 'audience_scope' => 'product_public']);
+        $this->assertDatabaseHas('product_forms', ['id' => $form, 'headline' => 'Changed', 'status' => 'draft']);
+        DB::table('subscriber_groups')->where('id', $group)->update(['audience_scope' => 'organisation_private']);
+        DB::table('product_forms')->where('id', $form)->update(['status' => 'published']);
+        $this->patch($groupUrl, ['description' => 'Wrong'])->assertNotFound();
+        $this->patch($formUrl, ['headline' => 'Wrong'])->assertNotFound();
+        $grants->update(['role' => 'analyst']);
+        $this->patch($url, ['subject' => 'Wrong'])->assertForbidden();
+        $this->get(route('team.entry', [$product, $entry->id]))->assertForbidden();
+        $grants->update(['active' => false]);
+        $this->get(route('team.product', $product))->assertForbidden();
+        $grants->update(['active' => true, 'role' => 'editor']);
+        $other->update(['blueprint_handle' => 'alpha']);
+        $this->get(route('team.entry', [$product, $entry->id]))->assertNotFound();
+        $this->patch($url, ['subject' => 'Ambiguous'])->assertNotFound();
+        $other->update(['blueprint_handle' => 'other']);
+        $entry->update(['published' => true]);
+        $this->patch($title, ['title' => 'Published mutation'])->assertNotFound();
+        $product->update(['status' => 'inactive']);
+        $this->get(route('team.product', $product))->assertForbidden();
+        $this->getJson(cp_route('assets.index'))->assertForbidden();
+    }
+
     public function test_bounded_staff_cannot_use_broad_cp_role_or_disabled_feature(): void
     {
         $this->recipient->assignRole('scoped_operator');

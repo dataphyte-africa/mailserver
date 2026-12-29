@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\CP\Platform\TeamProductController;
 use App\Http\Controllers\Public\ElectionLocationController;
 use App\Http\Controllers\Public\FocalPointApplicationController;
 use App\Http\Controllers\Public\MailClickTrackingController;
@@ -25,6 +26,16 @@ use Statamic\Facades\GlobalSet;
 */
 Route::middleware([\App\Http\Middleware\OrganisationTeamEnabled::class, 'auth'])->group(function () {
     Route::get('/organisation-team', [\App\Http\Controllers\CP\Platform\OrganisationTeamController::class, 'workspace'])->name('team.workspace');
+    Route::prefix('organisation-team/products/{product}')->group(function () {
+        Route::get('/', [TeamProductController::class, 'show'])->name('team.product');
+        Route::get('/entries/{entry}', [TeamProductController::class, 'entry'])->whereUuid('entry')->name('team.entry');
+        Route::patch('/entries/{entry}/title', [TeamProductController::class, 'title'])->whereUuid('entry')->name('team.entry.title');
+        Route::post('/banner-overrides', [\App\Http\Controllers\CP\Platform\ProductBannerController::class, 'teamOverride'])
+            ->middleware('throttle:20,1')->name('team.assets.upload');
+        Route::patch('/campaigns/{record}/subject', [TeamProductController::class, 'update'])->whereNumber('record')->name('team.campaign.subject');
+        Route::patch('/audiences/{record}/description', [TeamProductController::class, 'update'])->whereNumber('record')->name('team.audience.description');
+        Route::patch('/forms/{record}/headline', [TeamProductController::class, 'update'])->whereNumber('record')->name('team.form.headline');
+    });
     Route::post('/organisation-team/accept', [\App\Http\Controllers\CP\Platform\OrganisationTeamController::class, 'accept'])
         ->middleware('throttle:10,1')->name('team.accept');
 });

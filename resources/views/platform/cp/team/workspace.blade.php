@@ -3,7 +3,7 @@
 <body><main>
 <h1>Assigned products</h1>
 <ul>@forelse($products as $product)
-    <li>{{ $product->organisation }} · {{ $product->name }} · {{ $product->role }}</li>
+    <li>{{ $product->organisation }} · <a href="{{ route('team.product', $product->id) }}">{{ $product->name }}</a> · {{ $product->role }}</li>
 @empty <li>You have no active product assignments.</li> @endforelse</ul>
 <form method="POST" action="{{ route('team.accept') }}">
     @csrf

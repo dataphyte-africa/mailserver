@@ -20,7 +20,25 @@ class OperatorScopeController
     {
         abort_unless(app(CpOperatorScope::class)->isSuper($request->user()), 403);
 
-        $users = StatamicUser::all()->filter(fn ($user) => ! $user->isSuper())->sortBy('email');
+        $accounts = StatamicUser::all();
+        $accountRequests = collect();
+        if (config('platform.organisation_team_enabled')) {
+            $existingEmails = $accounts->mapWithKeys(fn ($account) => [strtolower($account->email()) => true]);
+            $accountRequests = DB::table('team_invitations as invitations')
+                ->join('products', 'products.id', '=', 'invitations.product_id')
+                ->join('organisations', 'organisations.id', '=', 'invitations.organisation_id')
+                ->join('organisation_user_scope as admins', function ($join) {
+                    $join->on('admins.user_id', '=', 'invitations.inviter_id')
+                        ->on('admins.organisation_id', '=', 'invitations.organisation_id');
+                })
+                ->whereColumn('products.organisation_id', 'invitations.organisation_id')
+                ->where('products.status', 'active')->where('organisations.status', 'active')
+                ->where('admins.status', 'active')->where('admins.scope_role', 'organisation_admin')
+                ->where('invitations.status', 'pending')->where('invitations.expires_at', '>', now())
+                ->distinct()->orderBy('invitations.email')->get(['invitations.email', 'organisations.name as organisation'])
+                ->reject(fn ($invite) => $existingEmails->has($invite->email));
+        }
+        $users = $accounts->filter(fn ($user) => ! $user->isSuper())->sortBy('email');
         $selectedUserId = $request->query('user');
         $selectedUser = $selectedUserId
             ? $users->first(fn ($user) => $user->id() === $selectedUserId)
@@ -33,6 +51,7 @@ class OperatorScopeController
             : null;
 
         return view('platform.cp.operator-scopes.index', [
+            'accountRequests' => $accountRequests,
             'users' => $users,
             'selectedUser' => $selectedUser,
             'identity' => $identity,

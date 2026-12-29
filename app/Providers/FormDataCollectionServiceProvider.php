@@ -194,6 +194,25 @@ class FormDataCollectionServiceProvider extends ServiceProvider
     protected function registerCpScripts(): void
     {
         Statamic::inlineScript(<<<'JS'
+document.addEventListener('submit', async function (event) {
+    const form = event.target;
+    if (!form.matches('[data-team-account]')) return;
+    event.preventDefault();
+    const button = form.querySelector('button');
+    const output = form.querySelector('output');
+    button.disabled = true;
+    try {
+        const response = await fetch(form.action, { method: 'POST', headers: { Accept: 'application/json' }, body: new FormData(form) });
+        const result = await response.json();
+        if (!response.ok || !result.activationUrl) throw new Error();
+        const activation = new URL(result.activationUrl, window.location.origin);
+        activation.searchParams.set('redirect', form.dataset.teamWorkspace);
+        output.textContent = 'Activation link: ' + activation.href;
+    } catch {
+        output.textContent = 'Check the account in Users and confirm your elevated session before retrying.';
+        button.disabled = false;
+    }
+});
 document.addEventListener('change', function (event) {
     if (event.target.matches('[data-operator-user-select]')) {
         event.target.form.requestSubmit();

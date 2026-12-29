@@ -15,6 +15,22 @@
         <div class="operator-scopes-error" role="alert">{{ $errors->first() }}</div>
     @endif
 
+    @if($accountRequests->isNotEmpty())
+        <section class="operator-scopes-card">
+            <h2>Team invitations awaiting an account</h2>
+            <p>Confirm the recipient’s identity, then create their sign-in. Share the activation link privately. The recipient can then sign in to Assigned products and accept the organisation’s separate invitation code.</p>
+            @foreach($accountRequests as $invite)
+                <form method="POST" action="{{ cp_route('users.store') }}" data-team-account data-team-workspace="{{ route('team.workspace') }}">
+                    @csrf
+                    <input type="hidden" name="email" value="{{ $invite->email }}">
+                    <input type="hidden" name="invitation[send]" value="0">
+                    <span>{{ $invite->email }} · {{ $invite->organisation }}</span>
+                    <button type="submit" class="btn">Create sign-in</button>
+                    <output aria-live="polite"></output>
+                </form>
+            @endforeach
+        </section>
+    @endif
     @if($selectedUser)
         <form class="operator-scopes-user-picker" method="GET" action="{{ cp_route('operator-scopes.index') }}">
             <label for="operator-scopes-user">User</label>

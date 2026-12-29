@@ -4,6 +4,8 @@ namespace App\Http\Middleware;
 
 use App\Services\Platform\CpOperatorScope;
 use App\Services\Platform\NewsletterAssetContainers;
+use App\Services\Newsletter\NewsletterEntryProduct;
+use App\Services\Platform\TeamProductAccess;
 use Closure;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -29,6 +31,20 @@ class EnforceCpCollectionOwnership
             ->join('users', 'users.id', '=', 'team_product_grants.user_id')
             ->where('users.statamic_user_id', $actor->getAuthIdentifier())->exists()
             && $this->scope->availableOrganisations($actor)->isEmpty()) {
+            if ($request->routeIs('statamic.cp.collections.entries.edit')) {
+                $entry = $request->route('entry');
+                $collection = $request->route('collection');
+                abort_unless($entry instanceof \Statamic\Contracts\Entries\Entry
+                    && $collection instanceof \Statamic\Contracts\Entries\Collection
+                    && $entry->collectionHandle() === $collection->handle(), 403);
+                $product = app(NewsletterEntryProduct::class)->find($collection->handle(), $entry->blueprint()?->handle());
+                abort_unless($product, 403);
+                $access = app(TeamProductAccess::class);
+                abort_unless($access->allows($access->assignment($actor, $product), 'entries.view')
+                    && $access->entries($product)->whereKey($entry->id())->exists(), 403);
+
+                return redirect()->route('team.entry', [$product, $entry->id()]);
+            }
             if ($request->routeIs('statamic.cp.index', 'statamic.cp.dashboard')) {
                 return redirect()->route('team.workspace');
             }

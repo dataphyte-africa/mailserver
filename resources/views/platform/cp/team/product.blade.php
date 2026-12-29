@@ -1,0 +1,40 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{{ $product->name }}</title></head><body><main>
+<a href="{{ route('team.workspace') }}">Assigned products</a>
+<h1>{{ $product->name }}</h1>
+@if($errors->any())<p role="alert">{{ $errors->first() }}</p>@endif
+@if($entries)
+<h2>Entries</h2>
+<ul>@forelse($entries as $entry)<li><a href="{{ route('team.entry', [$product, $entry->id]) }}">{{ $entry->slug }}</a></li>
+@empty <li>No entries.</li> @endforelse</ul>{{ $entries->links() }}
+@endif
+<h2>Campaigns</h2>
+@forelse($campaigns as $campaign)
+<h3>{{ $campaign->name }}</h3><p>{{ $campaign->status }}</p>
+@if($editSubject && $campaign->status === 'draft')
+<form method="POST" action="{{ route('team.campaign.subject', [$product, $campaign->id]) }}">@csrf @method('PATCH')
+<label>Subject <input name="subject" maxlength="255" required value="{{ $campaign->subject }}"></label><button>Save subject</button></form>
+@else <p>{{ $campaign->subject }}</p> @endif
+@empty <p>No campaigns.</p> @endforelse
+{{ $campaigns->links() }}
+@if($audiences)
+<h2>Product audiences</h2>
+@forelse($audiences as $audience)
+<form method="POST" action="{{ route('team.audience.description', [$product, $audience->id]) }}">@csrf @method('PATCH')
+<label>{{ $audience->name }} description <textarea name="description" required maxlength="2000">{{ $audience->description }}</textarea></label><button>Save description</button></form>
+@empty <p>No product audiences.</p> @endforelse {{ $audiences->links() }}
+@endif
+@if($forms)
+<h2>Draft forms</h2>
+@forelse($forms as $form)
+<form method="POST" action="{{ route('team.form.headline', [$product, $form->id]) }}">@csrf @method('PATCH')
+<label>{{ $form->name }} headline <input name="headline" required maxlength="255" value="{{ $form->headline }}"></label><button>Save headline</button></form>
+@empty <p>No draft forms.</p> @endforelse {{ $forms->links() }}
+@endif
+@if($uploadBanner)
+<h2>Issue banner</h2>
+@if(session('team_banner_url'))<p role="status">Uploaded image URL <a href="{{ session('team_banner_url') }}">{{ session('team_banner_url') }}</a></p>@endif
+<form method="POST" action="{{ route('team.assets.upload', $product) }}" enctype="multipart/form-data">
+@csrf <label>Banner image (150 KB maximum) <input type="file" name="banner" required accept="image/png,image/jpeg,image/webp,image/gif"></label>
+<button>Upload and get image URL</button></form>
+@endif
+</main></body></html>
