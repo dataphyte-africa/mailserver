@@ -1,6 +1,6 @@
 # Analytics: current state and remaining work
 
-Snapshot: 6 November 2026. This is a repository audit, not a reconciliation against production provider records. "Available" below means a code path exists; it does not certify every metric against a live dataset.
+The December 2026 scoped reader has local MySQL coverage against operational fixtures and the campaign detail response. Production provider reconciliation remains open.
 
 ## Available today
 
@@ -16,11 +16,36 @@ Snapshot: 6 November 2026. This is a repository audit, not a reconciliation agai
 
 The CP analytics overview is **collection-filtered**, not a complete product-attributed reporting API. The monthly audience-growth series is a *join* series; `current` is a separate present-time eligible count, not a historical monthly net total. A person in multiple groups is deduplicated for organisation totals. Do not rename joined totals as net growth or infer historical unsubscribe-adjusted balances from this series.
 
-## Not yet complete
+## Scoped database reader
 
-1. **Implement the shared analytics contracts.** `AnalyticsReaderInterface` and `AnalyticsWriterInterface` are bound to database classes, but every database method currently throws `LogicException`. CP controllers bypass these interfaces with direct SQL/Eloquent queries. Build real scoped read/write implementations or explicitly retire the unused abstraction; do not call the current bindings a finished analytics layer.
-2. **Define and test metric truth.** Document the grain, denominator, date source, timezone, status precedence, and attribution for each campaign and audience metric. Reconcile queued/skipped/failed/sent/delivered/opened/clicked states, unique recipients versus events, and partial campaigns against raw send records and provider samples. In particular, current dashboard and campaign-detail queries use different aggregation paths; parity needs tests rather than an assumed match.
-3. **Complete product- and organisation-level reporting.** Add scoped date-range reports for campaign performance, subscriber joins/current membership/opt-outs, audience rating history where retained, and form conversion/workflow. Today the CP overview's collection filter and direct queries are not a reusable per-product reporting contract. Keep private-audience attribution explicit.
+Resolve `AnalyticsReaderInterface` through the container. Its two supported reads accept the authenticated operator, an organisation ID, and an optional product ID. Super admins can select active organisations. Other operators need the active CP organisation context and its existing delegation. A product selection must be visible, active, and owned by that organisation. Both methods reject a foreign selection. Historical rows lacking consistent product, organisation and collection ownership are excluded. Team-only grants have no separate reporting entry point.
+
+### Campaign performance
+
+`campaignPerformance($operator, $organisationId, $productId, $from, $until)` takes optional immutable instants. The lower bound is inclusive and the upper bound exclusive. Bounds are converted to the application's configured timezone (default Africa/Lagos) for comparison with the stored campaign send time, using the same database-session clock convention as the CP. Campaigns with status sending, partial or sent and a recorded send time qualify, including campaigns with zero recipient rows. A campaign targeting a private audience is attributed to the sending product.
+
+| Reader metric | Operational definition |
+| --- | --- |
+| campaigns | Distinct qualifying campaign IDs |
+| recipient_rows | All matching campaign-send rows. The unique key is campaign plus subscriber, so a subscriber receiving two campaigns counts twice. Queued and skipped rows count here. |
+| queued, skipped, sent_status, bounced, failed, complained | Each counts its exact current send status. |
+| delivered | Current send status is delivered, opened or clicked. Together with the six exact-status counters above, this partitions recipient_rows. |
+| opened, clicked | Rows with a non-null corresponding timestamp. Repeated events on one row count once. A later bounce or complaint can retain evidence of earlier engagement. |
+| delivery_rate, open_rate, click_to_open_rate | Respectively delivered / recipient_rows, opened / delivered, and clicked / opened, multiplied by 100 and rounded to one decimal. An empty denominator yields zero. Timestamp evidence can outlive the delivery status, so these ratios are not clamped. |
+
+The CP overview's `sent` and detail/export's `total_sent` count recipient rows. Overview `bounced` combines bounced and failed. Detail/export `failed` combines failed, bounced and complained. CP `click_rate` means clicks per open. The widget and overview's daily volume select by **recipient send time**, which omits unsent queued/skipped rows and can move a late send into another period. The scoped reader selects by **campaign send time** and reflects the latest stored outcomes, including subsequent provider updates.
+
+### Audience growth
+
+`audienceGrowth($operator, $organisationId, $productId)` uses engagement membership records and the existing twelve-month calendar series. Product reads cover public groups of that product. Organisation reads additionally include private groups owned directly by the organisation. For each subscriber, the earliest recorded join across included groups determines the month. Archived groups contribute join history. Each month reports new unique joiners and cumulative unique joiners, including members who joined before the twelve-month window. The all-time joined count also includes people who subsequently left.
+
+`current` counts a subscriber once if at least one included group is unarchived, their membership is active, their subscriber status is active, and they have no opt-out for the owning organisation. It is a current snapshot. Group join history depends on the retained engagement rows and recalculation freshness.
+
+## Remaining work
+
+1. **Reconcile live evidence.** Compare stored send states and timestamp evidence to provider samples, including late outcomes and repeated events.
+2. **Decide projection ownership when required.** The writer remains an unused placeholder. These reads query the operational database directly and require no event store, rollup, migration or rebuild.
+3. **Complete product- and organisation-level reporting.** Extend reporting to historical opt-outs, audience rating history where retained, and form conversion/workflow. The current CP overview continues to use its collection filter. Keep private-audience attribution explicit.
 4. **Build reproducible reporting reads.** The conceptual daily rollups in the older analytics contract (`campaign_performance_daily`, `subscriber_lifecycle_summary`, `audience_membership_summary`, `submission_workflow_summary`, `product_analytics_daily`) are not implemented as reporting tables. Decide whether direct indexed queries suffice at current volume, or introduce rollups with backfill, idempotent projection, replay/rebuild, and parity checks. Do not create tables only to match proposed names.
 5. **Close form-funnel measurement.** Submission lists and exports exist, but hosted-page views, starts, successful submissions, consent selections, and conversion denominators are not one consolidated analytics model. Application workflow summaries also need explicit mode-specific definitions; subscription intake has no review status.
 6. **Add verification and operating signals.** Cover multi-organisation isolation, filters, boundary dates, duplicate webhooks, late provider events, recipient deduplication, unsubscribed/suppressed exclusions, and export/onscreen parity. Define freshness, sync lag, backlog, failed-job, and reconciliation indicators before using the reports for operational decisions.

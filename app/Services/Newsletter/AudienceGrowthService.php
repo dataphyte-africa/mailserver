@@ -4,6 +4,7 @@ namespace App\Services\Newsletter;
 
 use App\Models\Organisation;
 use App\Models\SubscriberGroup;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 
 class AudienceGrowthService
@@ -28,7 +29,13 @@ class AudienceGrowthService
         return $this->summary($groupIds);
     }
 
-    private function summary(array $groupIds): array
+    /** @param Builder<SubscriberGroup> $groups */
+    public function forGroups(Builder $groups): array
+    {
+        return $this->summary($groups->select('subscriber_groups.id'));
+    }
+
+    private function summary(array|Builder $groupIds): array
     {
         $firstJoins = DB::table('subscriber_group_engagements')
             ->whereIn('subscriber_group_id', $groupIds)
