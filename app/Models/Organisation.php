@@ -35,6 +35,8 @@ class Organisation extends Model
         'social_links',
         'logo_path',
         'banner_path',
+        'subscribe_banner_image',
+        'subscribe_banner_link',
         'brand_primary_color',
         'brand_secondary_color',
         'unsubscribe_message',

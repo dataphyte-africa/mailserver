@@ -192,6 +192,8 @@ class NewsletterMailable extends Mailable
                 'sentDate'           => $this->campaign->sent_at?->format('F j, Y') ?? now()->format('F j, Y'),
                 'collectionLogo'     => $collectionLogo,
                 'headerColor'        => $headerColor,
+                'subscribeBannerImage' => $organisation?->subscribe_banner_image,
+                'subscribeBannerLink' => $organisation?->subscribe_banner_link,
                 'footerConfig'       => $footerConfig,
                 'footerPartial'      => $footerPartial,
                 'testEmail'          => $this->testEmail,

@@ -62,6 +62,8 @@ class OrganisationProfileController
             'unsubscribe_message' => ['nullable', 'string', 'max:2000'],
             'logo' => ['nullable', 'image', 'mimes:png,jpg,jpeg,webp,gif', 'max:150'],
             'banner' => ['nullable', 'image', 'mimes:png,jpg,jpeg,webp,gif', 'max:150'],
+            'subscribe_banner_upload' => ['nullable', 'image', 'mimes:png,jpg,jpeg', 'max:512'],
+            'subscribe_banner_link' => ['sometimes', 'nullable', 'url', 'starts_with:https://', 'max:2048'],
             'public_group_ids' => ['nullable', 'array'],
             'public_group_ids.*' => ['integer', 'distinct'],
         ]);
@@ -105,7 +107,7 @@ class OrganisationProfileController
         }
 
         $attributes = collect($validated)->only([
-            'name', 'website_url', 'default_from_email', 'brand_primary_color',
+            'name', 'website_url', 'default_from_email', 'subscribe_banner_link', 'brand_primary_color',
             'brand_secondary_color', 'unsubscribe_message',
         ])->all();
         $attributes['addresses'] = $addresses;
@@ -119,6 +121,12 @@ class OrganisationProfileController
                 $attributes[$image.'_path'] = $request->file($image)
                     ->store('organisation-branding/'.$organisation->getKey(), 'public');
             }
+        }
+
+        if ($request->hasFile('subscribe_banner_upload')) {
+            $path = $request->file('subscribe_banner_upload')->store('organisation-branding/'.$organisation->getKey(), 'public');
+            abort_unless($path, 500, 'Could not save the subscription banner.');
+            $attributes['subscribe_banner_image'] = 'storage/'.$path;
         }
 
         DB::transaction(function () use ($organisation, $attributes, $selected): void {

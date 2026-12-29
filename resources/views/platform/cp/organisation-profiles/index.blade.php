@@ -83,6 +83,17 @@
             </section>
 
             <section class="organisation-profile-card">
+                <div class="organisation-profile-section-title"><h3>Data Dive subscription banner</h3><p>Shown above the Data Dive footer. Clear the signup link to hide it.</p></div>
+                <div class="organisation-profile-grid">
+                    <label>Banner image <small>PNG or JPG, up to 512 KB. Recommended size 1280 × 368.</small><input type="file" name="subscribe_banner_upload" accept="image/jpeg,image/png"></label>
+                    <label>Signup link<input type="url" name="subscribe_banner_link" maxlength="2048" placeholder="https://" value="{{ $formValue('subscribe_banner_link', $organisation->subscribe_banner_link) }}"></label>
+                    @if($organisation->subscribe_banner_image)
+                        <img class="organisation-profile-preview organisation-profile-banner" src="{{ asset($organisation->subscribe_banner_image) }}" alt="Current subscription banner">
+                    @endif
+                </div>
+            </section>
+
+            <section class="organisation-profile-card">
                 <div class="organisation-profile-section-title"><h3>Public preferences</h3><p>Choose which product audience groups visitors may newly select. Existing subscriptions remain visible for removal even if you hide a group.</p></div>
                 <div class="organisation-profile-group-list">
                     @forelse($organisation->subscriberGroups as $group)
