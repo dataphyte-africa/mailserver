@@ -2,6 +2,7 @@
 
 namespace App\Services\Newsletter;
 
+use App\Models\Product;
 use App\Models\SubscriberGroup;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Schema;
@@ -11,7 +12,16 @@ class CollectionRegistry
 {
     public function handles(): array
     {
-        return array_keys(config('newsletter.collections', []));
+        $configured = array_keys(config('newsletter.collections', []));
+        if (! Schema::hasColumn('products', 'default_template_family')) {
+            return $configured;
+        }
+
+        $additional = Product::where('default_template_family', 'standard_issue')->whereNotNull('primary_collection_handle')
+            ->whereNotIn('primary_collection_handle', $configured)->distinct()->orderBy('primary_collection_handle')
+            ->pluck('primary_collection_handle')->all();
+
+        return array_merge($configured, $additional);
     }
 
     public function validationRule(): string
@@ -21,7 +31,7 @@ class CollectionRegistry
 
     public function isKnown(?string $handle): bool
     {
-        return $handle !== null && array_key_exists($handle, config('newsletter.collections', []));
+        return $handle !== null && in_array($handle, $this->handles(), true);
     }
 
     public function config(string $handle): array

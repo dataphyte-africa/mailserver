@@ -2,7 +2,7 @@
 
 namespace App\Services\Newsletter;
 
-use Statamic\Entries\Entry;
+use Statamic\Fields\Blueprint;
 
 /**
  * Resolves the Blade view key for a given Statamic entry.
@@ -35,7 +35,11 @@ class TemplateResolver
 
         // 2. Convention — collection/blueprint_handle must both be available
         $col       = $entry->collectionHandle()  ?? $collection;
-        $blueprint = $entry->blueprint()?->handle();
+        $definition = $entry->blueprint();
+        if ($definition instanceof Blueprint && $definition->field('template')?->get('default') === 'emails.standard-issue') {
+            return 'emails.standard-issue';
+        }
+        $blueprint = $definition?->handle();
 
         if ($col && $blueprint) {
             $convention = "emails.{$col}.{$blueprint}";

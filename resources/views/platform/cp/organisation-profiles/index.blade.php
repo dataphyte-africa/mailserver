@@ -26,6 +26,9 @@
                 <span><small>Organisation</small><strong>{{ $organisation->name }}</strong></span>
                 <span class="organisation-profile-accordion-action">Manage profile <span class="organisation-profile-accordion-chevron" aria-hidden="true"></span></span>
             </summary>
+            @if(app(\App\Services\Platform\CpOperatorScope::class)->canManageNewsletterSetup(request()->user(), $organisation))
+                <a class="btn" href="{{ cp_route('newsletter-setup.show', $organisation) }}">Set up newsletter</a>
+            @endif
         <form class="organisation-profile-form" method="post" enctype="multipart/form-data"
               action="{{ cp_route('organisation-profiles.update', $organisation) }}">
             @csrf @method('PUT')

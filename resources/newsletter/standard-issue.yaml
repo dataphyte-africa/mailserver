@@ -1,0 +1,20 @@
+tabs:
+  main:
+    display: Issue
+    sections:
+      - fields:
+          - handle: title
+            field: { type: text, display: 'Issue title', validate: required }
+          - handle: subject
+            field: { type: text, display: 'Email subject', validate: required }
+          - handle: preheader
+            field: { type: text, display: 'Inbox preview text' }
+          - handle: content
+            field:
+              type: bard
+              display: Body
+              validate: required
+              save_html: true
+              buttons: [h2, h3, bold, italic, unorderedlist, orderedlist, quote, anchor]
+          - handle: template
+            field: { type: text, visibility: hidden, default: emails.standard-issue }

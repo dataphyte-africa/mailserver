@@ -111,7 +111,7 @@ class ProductFormService
             );
         }
 
-        return ProductForm::query()->create([
+        $values = [
             'organisation_id' => $organisation->getKey(),
             'product_id' => null,
             'form_scope' => 'organisation',
@@ -134,7 +134,12 @@ class ProductFormService
             'audience_group_id' => null,
             'audience_sub_group_id' => null,
             'custom_extension_key' => $this->nullableString($attributes['custom_extension_key'] ?? null),
-        ]);
+        ];
+        $save = fn () => ProductForm::query()->create($values);
+
+        return $definition['mode'] === 'subscription'
+            ? app(PrimarySignupForm::class)->publishOrUpdate($organisation, $save)
+            : $save();
     }
 
     public function update(ProductForm $form, Product $product, array $attributes): ProductForm
@@ -221,7 +226,7 @@ class ProductFormService
             );
         }
 
-        $form->forceFill([
+        $values = [
             'organisation_id' => $organisation->getKey(),
             'product_id' => null,
             'form_scope' => 'organisation',
@@ -244,9 +249,16 @@ class ProductFormService
             'audience_group_id' => null,
             'audience_sub_group_id' => null,
             'custom_extension_key' => $this->nullableString($attributes['custom_extension_key'] ?? null),
-        ])->save();
+        ];
+        $save = function () use ($form, $values) {
+            $form->forceFill($values)->save();
 
-        return $form->refresh();
+            return $form->refresh();
+        };
+
+        return $definition['mode'] === 'subscription'
+            ? app(PrimarySignupForm::class)->publishOrUpdate($organisation, $save)
+            : $save();
     }
 
     public function resolvePublishedForm(string $slug): ?ProductForm

@@ -6,6 +6,7 @@ use App\Http\Controllers\CP\Forms\FocalPointApplicationController as CpFocalPoin
 use App\Http\Controllers\CP\Forms\LegacySubscriptionSettingsController;
 use App\Http\Controllers\CP\Forms\ProductFormController;
 use App\Http\Controllers\CP\Forms\ProductFormSubmissionController;
+use App\Http\Controllers\CP\Platform\NewsletterSetupController;
 use App\Http\Controllers\CP\Platform\OperatorScopeController;
 use App\Http\Controllers\CP\Platform\OrganisationDomainController;
 use App\Http\Controllers\CP\Platform\OrganisationProfileController;
@@ -132,6 +133,12 @@ class FormDataCollectionServiceProvider extends ServiceProvider
                 \Route::get('/', [OrganisationDomainController::class, 'index'])->name('index');
                 \Route::post('/{organisation}', [OrganisationDomainController::class, 'update'])->name('update');
                 \Route::post('/{organisation}/verify', [OrganisationDomainController::class, 'verify'])->name('verify');
+            });
+
+            \Route::prefix('newsletter-setup/{organisation}')->name('newsletter-setup.')->middleware(EnforceCpOwnership::class)->group(function (): void {
+                \Route::get('/', [NewsletterSetupController::class, 'show'])->name('show');
+                \Route::post('/', [NewsletterSetupController::class, 'store'])->name('store');
+                \Route::put('/primary-form', [NewsletterSetupController::class, 'selectForm'])->name('primary-form');
             });
 
             \Route::prefix('organisation-profiles')->name('organisation-profiles.')->middleware(EnforceCpOwnership::class)->group(function (): void {

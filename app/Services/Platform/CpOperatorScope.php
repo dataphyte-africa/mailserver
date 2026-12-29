@@ -48,6 +48,21 @@ class CpOperatorScope
         return $user ? $this->scopes->organisationIds($user) : [];
     }
 
+    public function canManageNewsletterSetup(?Authenticatable $operator, \App\Models\Organisation $organisation): bool
+    {
+        if ($organisation->status !== 'active') {
+            return false;
+        }
+        if ($this->isSuper($operator)) {
+            return true;
+        }
+
+        $user = $this->identity->resolve($operator);
+
+        return $user && $this->activeOrganisationId($operator) === (int) $organisation->id
+            && $this->scopes->hasOrganisationScope($user, $organisation->id, ['organisation_admin']);
+    }
+
     public function productIds(?Authenticatable $operator): array
     {
         if ($this->isSuper($operator)) {

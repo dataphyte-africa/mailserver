@@ -14,7 +14,7 @@
             <p>Everything you need to run your newsletters, grow your audience, and manage forms in one place.</p>
             <div class="org-dashboard-hero-actions">
                 @if($products->isNotEmpty())
-                    <a class="org-dashboard-button org-dashboard-button-primary" href="{{ cp_route('newsletter.entries.create') }}">Create newsletter <span aria-hidden="true">&rarr;</span></a>
+                    <a class="org-dashboard-button org-dashboard-button-primary" href="{{ cp_route('newsletter.entries.create') }}">Write an issue <span aria-hidden="true">&rarr;</span></a>
                 @endif
                 <a class="org-dashboard-button org-dashboard-button-outline" href="{{ cp_route('newsletter.entries.index') }}">All newsletters</a>
                 @if($organisations->isNotEmpty())
@@ -29,12 +29,20 @@
         </div>
     </header>
 
-    @if($products->isEmpty())
+    @foreach($organisations as $organisation)
+        @php($canManage = app(\App\Services\Platform\CpOperatorScope::class)->canManageNewsletterSetup(request()->user(), $organisation))
+        @if($canManage)
+            <a class="btn mb-4" href="{{ cp_route('newsletter-setup.show', $organisation) }}">{{ $products->isEmpty() ? 'Set up your first newsletter' : 'Set up newsletter' }}</a>
+        @endif
+        @include('platform.cp.newsletter-setup.signup')
+    @endforeach
+
+    @if($products->isEmpty() && ! ($canManage ?? false))
         <div class="org-dashboard-empty org-dashboard-empty-access">
             <h3>No active products assigned</h3>
-            <p>Your account can access the Control Panel, but an administrator has not assigned an active organisation or product yet. Ask a super admin to review Operator Access.</p>
+            <p>{{ $organisations->isEmpty() ? 'Ask a super admin to review your organisation access.' : 'Ask your organisation admin to set up the first newsletter.' }}</p>
         </div>
-    @else
+    @elseif($products->isNotEmpty())
         <section class="org-dashboard-section" aria-labelledby="org-dashboard-pulse">
             <div class="org-dashboard-section-heading"><div><span class="org-dashboard-kicker">Last {{ $days }} days</span><h3 id="org-dashboard-pulse">At a glance</h3></div><a href="{{ cp_route('newsletter.analytics.index') }}">Explore analytics &rarr;</a></div>
             <div class="org-dashboard-metrics">

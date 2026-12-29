@@ -1,7 +1,7 @@
 @php
     $legacyProductSubscription = $subscriptionWorkspace && $form?->form_scope === 'product';
     $selectedScope = $subscriptionWorkspace ? ($legacyProductSubscription ? 'product' : 'organisation') : (string) old('form_scope', $form?->form_scope ?? 'product');
-    $selectedOrganisationId = (string) old('organisation_id', $form?->organisation_id ?? $organisations->first()?->getKey());
+    $selectedOrganisationId = (string) old('organisation_id', $form?->organisation_id ?? $organisations->find(request()->integer('organisation_id'))?->id ?? $organisations->first()?->getKey());
     $selectedProductId = (string) old('product_id', $form?->product_id ?? $products->first()?->getKey());
     $selectedTemplate = (string) old('template_family', $form?->template_family ?? ($subscriptionWorkspace ? 'subscription_basic' : 'application_basic'));
     $selectedStatus = (string) old('status', $form?->status ?? 'published');
