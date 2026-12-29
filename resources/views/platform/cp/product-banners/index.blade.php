@@ -17,6 +17,8 @@
     @forelse($products as $product)
         <form method="post" enctype="multipart/form-data" class="organisation-profile-card product-banner-card" action="{{ cp_route('product-banners.update', $product) }}">
             @csrf @method('PUT')
+            <input type="hidden" name="settings_product_id" value="{{ $product->id }}">
+            @php($submitted = (string) old('settings_product_id') === (string) $product->id)
             <div class="organisation-profile-form-heading">
                 <div><span>{{ $product->organisation?->name }}</span><h2>{{ $product->name }}</h2></div>
                 <button type="submit">Save settings</button>
@@ -34,10 +36,25 @@
                 <input name="banner" type="file" accept="image/png,image/jpeg,image/webp,image/gif">
             </label>
             <label>Past newsletters URL <small>Optional. Leave empty to use this product's existing newsletter archive.</small>
-                <input name="past_newsletters_url" type="url" maxlength="2048" placeholder="https://example.org/newsletters" value="{{ old('past_newsletters_url', $product->past_newsletters_url) }}">
+                <input name="past_newsletters_url" type="url" maxlength="2048" placeholder="https://example.org/newsletters" value="{{ $submitted ? old('past_newsletters_url') : $product->past_newsletters_url }}">
             </label>
             @if($product->banner_path)
                 <label class="product-banner-remove"><input name="remove_banner" type="checkbox" value="1"> Remove product banner and use the organisation default</label>
+            @endif
+            <h3>Subscription footer banner</h3>
+            @if($product->subscribe_banner_image)
+                <div class="product-banner-current">
+                    <img src="{{ asset($product->subscribe_banner_image) }}" alt="{{ $product->name }} subscription footer banner">
+                </div>
+            @endif
+            <label>Footer image <small>PNG or JPG, up to 512 KB. Recommended size 1280 × 216.</small>
+                <input name="subscribe_banner_upload" type="file" accept="image/png,image/jpeg">
+            </label>
+            <label>Signup link <small>Clear the link to hide this product’s footer banner.</small>
+                <input name="subscribe_banner_link" type="url" maxlength="2048" placeholder="https://" value="{{ $submitted ? old('subscribe_banner_link') : $product->subscribe_banner_link }}">
+            </label>
+            @if($product->subscribe_banner_image)
+                <label class="product-banner-remove"><input name="remove_subscribe_banner" type="checkbox" value="1"> Remove footer image</label>
             @endif
         </form>
     @empty

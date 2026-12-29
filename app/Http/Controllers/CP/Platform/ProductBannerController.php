@@ -32,13 +32,22 @@ class ProductBannerController
         $this->authorizeProduct($request, $product);
         $validated = $request->validate([
             'banner' => ['nullable', 'image', 'mimes:png,jpg,jpeg,webp,gif', 'max:150'],
+            'subscribe_banner_upload' => ['nullable', 'image', 'mimes:png,jpg,jpeg', 'max:512'],
+            'subscribe_banner_link' => ['sometimes', 'nullable', 'url', 'starts_with:https://', 'max:2048'],
+            'remove_subscribe_banner' => ['nullable', 'boolean'],
             'remove_banner' => ['nullable', 'boolean'],
             'past_newsletters_url' => ['nullable', 'url', 'starts_with:https://', 'max:2048'],
         ]);
 
-        if (array_key_exists('past_newsletters_url', $validated)) {
-            $product->update(['past_newsletters_url' => $validated['past_newsletters_url']]);
+        $settings = array_intersect_key($validated, array_flip(['past_newsletters_url', 'subscribe_banner_link']));
+        if ($request->hasFile('subscribe_banner_upload')) {
+            $path = $request->file('subscribe_banner_upload')->store('product-branding/'.$product->id.'/footer', 'public');
+            abort_unless($path, 500, 'Could not save the subscription banner.');
+            $settings['subscribe_banner_image'] = 'storage/'.$path;
+        } elseif ($validated['remove_subscribe_banner'] ?? false) {
+            $settings['subscribe_banner_image'] = null;
         }
+        $product->fill($settings)->save();
 
         if ($request->hasFile('banner')) {
             $oldPath = $product->banner_path;

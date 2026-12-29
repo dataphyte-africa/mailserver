@@ -28,6 +28,8 @@ class Product extends Model
         'default_sender_profile',
         'default_template_family',
         'banner_path',
+        'subscribe_banner_image',
+        'subscribe_banner_link',
         'past_newsletters_url',
         'fallback_to_platform_domain',
     ];
