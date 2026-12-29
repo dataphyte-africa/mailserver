@@ -31,7 +31,7 @@ Schedule::command(DispatchScheduledCampaigns::class)
 
 // Finalize campaigns once all sends leave 'queued'
 Schedule::command(FinalizeCampaigns::class)
-    ->everyFiveMinutes()
+    ->cron('1-59/5 * * * *')
     ->withoutOverlapping()
     ->runInBackground()
     ->appendOutputTo(storage_path('logs/campaign-finalize.log'));
@@ -79,7 +79,7 @@ Schedule::command(PurgeExpiredFocalPointApplicationDrafts::class)
     ->appendOutputTo(storage_path('logs/focal-point-draft-purge.log'));
 
 Schedule::command(ReportFocalPointApplicationHealth::class)
-    ->everyFiveMinutes()
+    ->cron('2-59/5 * * * *')
     ->withoutOverlapping()
     ->runInBackground()
     ->onOneServer()
