@@ -65,6 +65,12 @@ class SubscriptionConfirmationMail extends Mailable
             ? 'emails.partials.' . str_replace('_', '-', $collectionKey) . '.footer'
             : 'emails.partials.shared.footer-base';
 
+        $footerConfig = $collectionConfig['footer'] ?? [];
+        if (! view()->exists($footerPartial)) {
+            $footerPartial = 'emails.partials.shared.footer-base';
+            $footerConfig['website_url'] = $this->mailConfig['website_url'] ?? null;
+        }
+
         return new Content(
             view: 'emails.subscriptions.confirmation',
             with: [
@@ -85,7 +91,7 @@ class SubscriptionConfirmationMail extends Mailable
                 'collectionLabel' => $this->mailConfig['collection_label'] ?? ($sender['from_name'] ?? config('app.name')),
                 'submissionSummary' => $this->mailConfig['submission_summary'] ?? [],
                 'summaryHeading' => $this->mailConfig['summary_heading'] ?? 'Key information submitted',
-                'footerConfig' => $collectionConfig['footer'] ?? [],
+                'footerConfig' => $footerConfig,
                 'footerPartial' => $footerPartial,
             ],
         );

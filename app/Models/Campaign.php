@@ -81,6 +81,12 @@ class Campaign extends Model
             config('newsletter.fallback')
         );
 
+        if ($this->collection && ! config("newsletter.collections.{$collection}")) {
+            $organisation = $this->organisation;
+            $sender['from_name'] = $organisation?->default_from_name ?: $organisation?->name ?: $sender['from_name'];
+            $sender['reply_to'] = $organisation?->default_reply_to ?: $sender['reply_to'];
+        }
+
         // Per-campaign overrides stored on the model take precedence
         return [
             'from_email' => $this->from_email ?: $sender['from_email'],

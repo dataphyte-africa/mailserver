@@ -144,6 +144,9 @@ class FormDataCollectionServiceProvider extends ServiceProvider
                 \Route::post('/{organisation}/verify', [OrganisationDomainController::class, 'verify'])->name('verify');
             });
 
+            \Route::get('newsletter-setup/create-organisation', [NewsletterSetupController::class, 'createOrganisation'])->name('newsletter-setup.organisations.create');
+            \Route::post('newsletter-setup/create-organisation', [NewsletterSetupController::class, 'storeOrganisation'])->name('newsletter-setup.organisations.store');
+
             \Route::prefix('newsletter-setup/{organisation}')->name('newsletter-setup.')->middleware(EnforceCpOwnership::class)->group(function (): void {
                 \Route::get('/', [NewsletterSetupController::class, 'show'])->name('show');
                 \Route::post('/', [NewsletterSetupController::class, 'store'])->name('store');

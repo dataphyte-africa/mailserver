@@ -224,6 +224,7 @@ class ProductFormSubscriptionService
                 'collection_handle' => $collection,
                 'product_key' => $form->form_scope === 'organisation' ? $organisation : (int) $product->id,
                 'collection_label' => $organisation->name,
+                'website_url' => $organisation->website_url,
                 'sender' => $sender,
                 'logo_url' => $organisation->logo_path
                     ? url(Storage::disk('public')->url($organisation->logo_path)) : null,

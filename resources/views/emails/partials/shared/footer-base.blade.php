@@ -1,4 +1,5 @@
 @php
+    $website = array_key_exists('website_url', $footerConfig ?? []) ? $footerConfig['website_url'] : 'https://dataphyte.org';
     $socialLinks = $footerConfig['social_links'] ?? [];
     $offices = $footerConfig['offices'] ?? [];
 @endphp
@@ -78,7 +79,11 @@
             <tr>
                 <td style="padding:18px 0 0;text-align:center;font-family:'Helvetica Neue',Helvetica,Arial,sans-serif;font-size:11px;line-height:1.6;color:#8a8f98;">
                     &copy; {{ date('Y') }}
-                    <a href="{{ $footerConfig['website_url'] ?? 'https://dataphyte.org' }}" target="_blank" rel="noopener noreferrer" style="color:#8a8f98;text-decoration:underline;">{{ $fromName ?? config('app.name') }}</a>.
+                    @if($website)
+                        <a href="{{ $website }}" target="_blank" rel="noopener noreferrer" style="color:#8a8f98;text-decoration:underline;">{{ $fromName ?? config('app.name') }}</a>.
+                    @else
+                        {{ $fromName ?? config('app.name') }}.
+                    @endif
                     All rights reserved.
                 </td>
             </tr>

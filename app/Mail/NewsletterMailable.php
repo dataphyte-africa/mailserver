@@ -86,6 +86,9 @@ class NewsletterMailable extends Mailable
                             ?? $organisation?->brand_primary_color
                             ?? config("newsletter.collections.{$collection}.brand_color", '#1a1a2e');
         $footerConfig = $collectionConfig['footer'] ?? [];
+        if (! $collectionConfig && $organisation) {
+            $footerConfig['website_url'] = $organisation->website_url;
+        }
         if ($organisation?->social_links) {
             $footerConfig['social_links'] = $organisation->social_links;
         }
