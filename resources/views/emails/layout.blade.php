@@ -103,6 +103,15 @@
                     {{-- ============================================================ --}}
                     {{-- FOOTER                                                        --}}
                     {{-- ============================================================ --}}
+                    @if(!empty($subscribeBannerImage) && !empty($subscribeBannerLink))
+                        <tr>
+                            <td style="padding:0;">
+                                <a href="{{ $subscribeBannerLink }}" style="display:block;text-decoration:none;">
+                                    <img src="{{ asset($subscribeBannerImage) }}" width="640" alt="Sign up to receive insights and analysis in your inbox" style="display:block;width:100%;max-width:640px;height:auto;border:0;">
+                                </a>
+                            </td>
+                        </tr>
+                    @endif
                     @includeIf($footerPartial ?? 'emails.partials.shared.footer-base')
 
                 </table>
