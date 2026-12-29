@@ -6,6 +6,8 @@
 - `organisation_user_scope`, `product_user_scope`, and `statamic_group_scope_map` exist. `CpOperatorScope`, CP middleware, and scoped selectors filter custom CP listings and direct access. Statamic collection and entry policies cover editorial access.
 - A non-super operator may choose among **delegated** organisations in Working Organisation. The active organisation narrows the workspace; changing it does not grant access. Super-admin scope is distinct. The Operator Access CP page manages delegation.
 - Ownership is explicit on campaigns, forms, audiences, and other operational records. Legacy rows without deterministic ownership need an audited repair or backfill, not name-based access assumptions.
+- The organisation-team workspace is behind `ORGANISATION_TEAM_ENABLED=false` by default. A super admin appoints an organisation Manager; the Manager can administer that organisation's newsletter setup, products, audiences, and Editor invitations. An Editor is assigned to specific products and can draft and publish a supported standalone newsletter issue, then send or schedule its campaign to that product's public audience. Native global user management is not delegated. Legacy product-role grants do not acquire the new delivery capability.
+- Editor campaigns retain the authorizing invitation and grant identity. Dispatch and email workers recheck that grant, product, published issue, public audience, and recipient eligibility; revocation cancels later delivery. The first team release does not support structured, localized, or revision-managed issue editing, or multiple public audience groups in one Editor campaign. Do not enable the flag as a blanket claim that every existing editorial blueprint is supported.
 
 ## Public identity and domains
 
@@ -16,5 +18,7 @@
 ## Evidence and limits
 
 Key implementation: `app/Services/Platform/CpOperatorScope.php`, `app/Http/Middleware/EnforceCpOwnership.php`, `app/Services/Platform/OrganisationNewsletterDomainService.php`, and `app/Services/Newsletter/NewsletterPublicUrlService.php`. Focused coverage includes `tests/Feature/CpOperatorIsolationTest.php`, `tests/Feature/ActiveOrganisationContextTest.php`, `tests/Feature/OrganisationProfileTest.php`, and `tests/Feature/ProductFormPlatformTest.php`.
+
+The team path additionally uses `OrganisationTeam`, `TeamProductAccess`, `EditorCampaignDelivery`, and `OrganisationTeamTest`. Apply both team migrations, update web and all campaign/email workers, verify direct-route isolation and a controlled Editor journey, then explicitly enable the feature. Pending invitations with retired role names require reissue.
 
 The code establishes the access model, but this snapshot does not certify production delegation rows, DNS resolution, TLS, or public URL reachability. See [Operations](../operations/README.md).
