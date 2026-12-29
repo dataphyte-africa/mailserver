@@ -25,11 +25,11 @@ class EnforceCpCollectionOwnership
         // Product invitations authorize only the separate assigned-products workspace.
         // Keep existing delegated organisations available to shared identities.
         $actor = $request->user();
-        if ($actor && DB::table('team_product_grants')
+        if (config('platform.organisation_team_enabled') && $actor && DB::table('team_product_grants')
             ->join('users', 'users.id', '=', 'team_product_grants.user_id')
             ->where('users.statamic_user_id', $actor->getAuthIdentifier())->exists()
             && $this->scope->availableOrganisations($actor)->isEmpty()) {
-            if (config('platform.organisation_team_enabled') && $request->routeIs('statamic.cp.index', 'statamic.cp.dashboard')) {
+            if ($request->routeIs('statamic.cp.index', 'statamic.cp.dashboard')) {
                 return redirect()->route('team.workspace');
             }
             abort(403);

@@ -49,21 +49,35 @@ class OperatorScopeController
         $statamicUser = StatamicUser::find($userId);
         abort_unless($statamicUser && ! $statamicUser->isSuper(), 404);
 
-        $data = $request->validate([
-            'admin_organisation_ids' => ['sometimes', 'array'],
-            'admin_organisation_ids.*' => ['integer', 'distinct', Rule::exists('organisations', 'id')->where('status', 'active')],
+        $teamEnabled = config('platform.organisation_team_enabled');
+        $rules = [
             'organisation_ids' => ['array'],
             'organisation_ids.*' => ['integer', 'distinct', Rule::exists('organisations', 'id')->where('status', 'active')],
-        ]);
+        ];
+        if ($teamEnabled) {
+            $rules['admin_organisation_ids'] = ['sometimes', 'array'];
+            $rules['admin_organisation_ids.*'] = $rules['organisation_ids.*'];
+        }
+        $data = $request->validate($rules);
 
         $organisationIds = array_map('intval', $data['organisation_ids'] ?? []);
 
         $adminIds = array_map('intval', $data['admin_organisation_ids'] ?? []);
         abort_if(array_diff($adminIds, $organisationIds) !== [], 422);
 
-        DB::transaction(function () use ($request, $identity, $statamicUser, $organisationIds, $adminIds): void {
+        DB::transaction(function () use ($request, $identity, $statamicUser, $organisationIds, $adminIds, $teamEnabled): void {
             $target = $identity->provision($statamicUser);
             $granter = $identity->resolve($request->user());
+            if (! $teamEnabled) {
+                $target->organisationScopes()->whereNotIn('organisation_id', $organisationIds)->update(['status' => 'inactive']);
+                foreach ($organisationIds as $id) {
+                    $target->organisationScopes()->updateOrCreate(['organisation_id' => $id], [
+                        'scope_role' => 'organisation_operator', 'status' => 'active', 'granted_by' => $granter?->id,
+                    ]);
+                }
+                return;
+            }
+
             $existing = $target->organisationScopes()->lockForUpdate()->get()->keyBy('organisation_id');
             $team = app(OrganisationTeam::class);
 

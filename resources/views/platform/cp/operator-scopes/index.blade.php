@@ -34,7 +34,9 @@
         @endphp
         <form class="operator-scopes-card" method="POST" action="{{ cp_route('operator-scopes.update', $selectedUser->id()) }}">
             @csrf @method('PUT')
-            <input type="hidden" name="edit_admin_roles" value="1">
+            @if(config('platform.organisation_team_enabled'))
+                <input type="hidden" name="edit_admin_roles" value="1">
+            @endif
             <div class="operator-scopes-title">
                 <div><h2>{{ $selectedUser->name() ?: $selectedUser->email() }}</h2><p>{{ $selectedUser->email() }} · {{ count($selectedOrganisations) }} {{ count($selectedOrganisations) === 1 ? 'organisation' : 'organisations' }} assigned</p></div>
                 <button type="submit">Save access</button>
@@ -52,11 +54,13 @@
                                 <input type="checkbox" name="organisation_ids[]" value="{{ $organisation->id }}" @checked(in_array($organisation->id, $selectedOrganisations))>
                                 <span><strong>{{ $organisation->name }}</strong><small>All {{ $products->where('organisation_id', $organisation->id)->count() }} active products included</small></span>
                             </label>
-                            <label>
-                                <input type="checkbox" name="admin_organisation_ids[]" value="{{ $organisation->id }}"
-                                    @checked($identity?->organisationScopes->where('status', 'active')->where('scope_role', 'organisation_admin')->contains('organisation_id', $organisation->id))>
-                                Team administrator for {{ $organisation->name }} (requires organisation access)
-                            </label>
+                            @if(config('platform.organisation_team_enabled'))
+                                <label>
+                                    <input type="checkbox" name="admin_organisation_ids[]" value="{{ $organisation->id }}"
+                                        @checked($identity?->organisationScopes->where('status', 'active')->where('scope_role', 'organisation_admin')->contains('organisation_id', $organisation->id))>
+                                    Team administrator for {{ $organisation->name }} (requires organisation access)
+                                </label>
+                            @endif
                         @endforeach
                     </div>
                 </fieldset>

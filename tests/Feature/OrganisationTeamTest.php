@@ -204,6 +204,26 @@ class OrganisationTeamTest extends TestCase
         $this->assertDatabaseCount('team_product_grants', 1);
     }
 
+    public function test_disabled_cp_and_operator_replacement_work_on_the_pre_team_schema(): void
+    {
+        config(['platform.organisation_team_enabled' => false]);
+        (require database_path('migrations/2026_12_29_140000_create_organisation_team_tables.php'))->down();
+        $this->actingAs($this->admin)->get(cp_route('newsletter.organisation-context.index'))->assertOk();
+        $this->get(cp_route('org-team.index', $this->org))->assertNotFound();
+        $this->get(route('team.workspace'))->assertNotFound();
+
+        $super = User::make()->id((string) Str::uuid())->email('super@example.test')->set('super', true);
+        $this->actingAs($super)->get(cp_route('operator-scopes.index', ['user' => $this->admin->id()]))
+            ->assertOk()->assertDontSee('name="admin_organisation_ids[]"', false)->assertDontSee('name="edit_admin_roles"', false);
+        $other = Organisation::create(['name' => 'B', 'slug' => 'b']);
+        $url = cp_route('operator-scopes.update', $this->admin->id());
+        $this->put($url, ['organisation_ids' => [$this->org, $other->id], 'admin_organisation_ids' => 'ignored'])->assertRedirect();
+        $this->assertDatabaseHas('organisation_user_scope', ['organisation_id' => $this->org, 'scope_role' => 'organisation_operator', 'status' => 'active']);
+        $this->put($url, ['organisation_ids' => [$other->id]])->assertRedirect();
+        $this->assertDatabaseHas('organisation_user_scope', ['organisation_id' => $this->org, 'status' => 'inactive']);
+        $this->assertDatabaseHas('organisation_user_scope', ['organisation_id' => $other->id, 'scope_role' => 'organisation_operator', 'status' => 'active']);
+    }
+
     public function test_bounded_staff_cannot_use_broad_cp_role_or_disabled_feature(): void
     {
         $this->recipient->assignRole('scoped_operator');
