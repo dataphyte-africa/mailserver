@@ -3,10 +3,13 @@
 namespace App\Http\Controllers\Public;
 
 use App\Services\Forms\ApplicationWindow;
+use App\Services\Forms\HostedFormFunnel;
 use App\Services\Forms\ProductFormService;
 use App\Services\Forms\ProductFormSubscriptionService;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Storage;
 
 class ProductFormPageController
@@ -15,7 +18,7 @@ class ProductFormPageController
         private readonly ProductFormService $forms,
     ) {}
 
-    public function show(string $form, ProductFormSubscriptionService $subscriptions, ApplicationWindow $window): View
+    public function show(string $form, ProductFormSubscriptionService $subscriptions, ApplicationWindow $window, HostedFormFunnel $funnel): View|Response
     {
         $resolved = $this->forms->resolvePublishedForm($form);
 
@@ -47,7 +50,8 @@ class ProductFormPageController
                 ? 'forms.public.foundation-subscription'
                 : 'forms.public.show';
 
-        return view($view, [
+        return response()->view($view, [
+            'visitToken' => request()->isMethod('GET') ? $funnel->view($resolved) : null,
             'form' => $resolved->loadMissing(['product.organisation']),
             'profilePending' => $resolved->mode === 'subscription'
                 && (int) (request()->session()->get('subscription_profile_completion.form_id') ?? 0) === (int) $resolved->getKey(),
@@ -56,7 +60,16 @@ class ProductFormPageController
             'submitUrl' => $this->forms->submitUrl($resolved),
             'publicPreferences' => $resolved->mode === 'subscription'
                 ? $subscriptions->approvedPreferences($resolved) : collect(),
-        ]);
+        ])->header('Cache-Control', 'private, no-store');
+    }
+
+    public function start(string $form, Request $request, HostedFormFunnel $funnel): Response
+    {
+        $resolved = $this->forms->resolvePublishedForm($form);
+        abort_unless($resolved, 404);
+        $funnel->start($resolved, $request->input('_hosted_visit'));
+
+        return response()->noContent();
     }
 
     public function schema(string $form): JsonResponse

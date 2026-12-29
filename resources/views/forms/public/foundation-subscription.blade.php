@@ -130,6 +130,7 @@
 
         <form method="POST" action="{{ $submitUrl }}">
             @csrf
+            @include('forms.public._hosted-visit')
             @php $emailField = collect($form->field_definitions ?? [])->firstWhere('handle', 'email'); @endphp
             @if($emailField)
                 <div class="signup-email field">

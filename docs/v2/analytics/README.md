@@ -41,13 +41,27 @@ The CP overview's `sent` and detail/export's `total_sent` count recipient rows. 
 
 `current` counts a subscriber once if at least one included group is unarchived, their membership is active, their subscriber status is active, and they have no opt-out for the owning organisation. It is a current snapshot. Group join history depends on the retained engagement rows and recalculation freshness.
 
+### Hosted forms
+
+Open a hosted form's **Submissions** page for its rolling 30-day funnel. The cohort uses the time of the original page render, in the application/database clock convention. Both hosted templates use the same instrumentation. The report inherits the submissions workspace permissions and matches the form ID and its recorded organisation/product ownership. Organisation forms keep their organisation attribution even when an answer selects a product.
+
+| Measure | Grain and denominator |
+| --- | --- |
+| Page views | One anonymous visit per open, published hosted form GET. Refreshes, redirects that render the form, and automated GETs can each count. HEAD requests, schemas and closed pages are excluded. |
+| Starts | Visits with a first field input reported to the same-origin start endpoint, a qualifying submit attempt, or an accepted submission. Each visit counts once. A blocked script can miss an abandoned start. |
+| Successful submissions | Visits with at least one accepted, stored submission within 24 hours of the render. Profile changes, management links, validation failures and unlinked embedded submissions do not qualify. Multiple submissions using the same visit count once. |
+| View-to-submission conversion | Successful visits divided by all measured page views. An empty denominator displays a dash. |
+| Consent selection | Among successful visits where the submitted form defines a checkbox named `consent`, count those whose validated submission selected it. The denominator excludes successful forms without that checkbox. |
+
+Apply the `create_hosted_form_visits` migration before releasing the code. Serve hosted HTML with its private, no-store response header so each render gets its own token. The new table stores a random per-render token, ownership keys, render time and milestone flags. The scheduler prunes rows older than 90 days. Counting starts at rollout. Submission totals can exceed successful visits, including when a browser reuses a page or posts after the attribution window. Tracking writes are best effort so a telemetry failure can undercount. No third-party beacon, generic analytics writer or rollup is involved.
+
 ## Remaining work
 
 1. **Reconcile live evidence.** Compare stored send states and timestamp evidence to provider samples, including late outcomes and repeated events.
-2. **Decide projection ownership when required.** The writer remains an unused placeholder. These reads query the operational database directly and require no event store, rollup, migration or rebuild.
-3. **Complete product- and organisation-level reporting.** Extend reporting to historical opt-outs, audience rating history where retained, and form conversion/workflow. The current CP overview continues to use its collection filter. Keep private-audience attribution explicit.
+2. **Decide projection ownership when required.** The writer remains an unused placeholder. Campaign and audience reads query existing operational tables directly.
+3. **Complete product- and organisation-level reporting.** Extend reporting to historical opt-outs, audience rating history where retained, and application workflow transitions. The current CP overview continues to use its collection filter. Keep private-audience attribution explicit.
 4. **Build reproducible reporting reads.** The conceptual daily rollups in the older analytics contract (`campaign_performance_daily`, `subscriber_lifecycle_summary`, `audience_membership_summary`, `submission_workflow_summary`, `product_analytics_daily`) are not implemented as reporting tables. Decide whether direct indexed queries suffice at current volume, or introduce rollups with backfill, idempotent projection, replay/rebuild, and parity checks. Do not create tables only to match proposed names.
-5. **Close form-funnel measurement.** Submission lists and exports exist, but hosted-page views, starts, successful submissions, consent selections, and conversion denominators are not one consolidated analytics model. Application workflow summaries also need explicit mode-specific definitions; subscription intake has no review status.
+5. **Extend form coverage.** Embedded impressions and starts require first-party instrumentation on the embedding site. Application review and approval summaries require separate workflow definitions.
 6. **Add verification and operating signals.** Cover multi-organisation isolation, filters, boundary dates, duplicate webhooks, late provider events, recipient deduplication, unsubscribed/suppressed exclusions, and export/onscreen parity. Define freshness, sync lag, backlog, failed-job, and reconciliation indicators before using the reports for operational decisions.
 
 ## Priority and acceptance

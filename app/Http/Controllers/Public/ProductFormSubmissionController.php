@@ -8,6 +8,7 @@ use App\Models\ProductFormSubmission;
 use App\Models\Subscriber;
 use App\Models\SubscriberSubGroup;
 use App\Services\Forms\ApplicationWindow;
+use App\Services\Forms\HostedFormFunnel;
 use App\Services\Forms\ProductFormService;
 use App\Services\Forms\ProductFormSubscriptionService;
 use App\Services\Newsletter\GroupEngagementService;
@@ -25,6 +26,7 @@ class ProductFormSubmissionController
 {
     public function __construct(
         private readonly ProductFormService $forms,
+        private readonly HostedFormFunnel $funnel,
     ) {}
 
     public function store(string $form, Request $request, ProductFormSubscriptionService $subscriptions, ApplicationWindow $window): JsonResponse|RedirectResponse
@@ -59,6 +61,8 @@ class ProductFormSubmissionController
                 return redirect()->back()->with('product_form_success', $message);
             }
         }
+
+        $this->funnel->start($resolved, $request->input('_hosted_visit'));
 
         return $this->submit($resolved, $request, $subscriptions, $email);
     }
@@ -123,6 +127,7 @@ class ProductFormSubmissionController
             return $this->existingReader($resolved, $result, $request, $subscriptions);
         }
         [$submission, $subscription] = $result;
+        $this->funnel->complete($resolved, $request->input('_hosted_visit'), $submission);
         if ($subscription) {
             try {
                 $subscription['email_sent'] = $subscriptions->notifySignup($resolved, $subscription);

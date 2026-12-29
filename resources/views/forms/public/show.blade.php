@@ -50,6 +50,7 @@
 
             <form method="POST" action="{{ $submitUrl }}">
                 @csrf
+                @include('forms.public._hosted-visit')
                 @foreach($form->field_definitions ?? [] as $field)
                     @continue($form->mode === 'subscription' && ($field['type'] === 'checkbox' || ($field['handle'] !== 'email' && ! $field['required'])))
                     <div class="field">

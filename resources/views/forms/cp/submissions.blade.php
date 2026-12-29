@@ -17,6 +17,15 @@
         </div>
     </div>
 
+    <section class="form-platform-card" aria-label="Hosted form funnel">
+        <h2>Hosted form funnel · last 30 days</h2>
+        <p>{{ number_format($funnel['views']) }} page views · {{ number_format($funnel['starts']) }} starts · {{ number_format($funnel['submissions']) }} views with a successful submission</p>
+        <p>View-to-submission conversion:
+            {{ $funnel['views'] ? number_format(100 * $funnel['submissions'] / $funnel['views'], 1).'%' : '—' }}.
+            Consent selected on {{ number_format($funnel['consent_selected']) }} of {{ number_format($funnel['consent_offered']) }} successful visits offering a consent checkbox.
+        </p>
+    </section>
+
     <div class="form-platform-card-flush">
         @if(session('success'))
             <div class="form-platform-alert form-platform-alert-success">

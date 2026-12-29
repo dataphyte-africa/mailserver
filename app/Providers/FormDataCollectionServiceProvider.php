@@ -177,6 +177,8 @@ class FormDataCollectionServiceProvider extends ServiceProvider
 
         \Route::prefix('forms')->name('product-forms.public.')->middleware('web')->group(function (): void {
             \Route::get('/{form}', [ProductFormPageController::class, 'show'])->name('show');
+            \Route::post('/{form}/start', [ProductFormPageController::class, 'start'])
+                ->middleware('throttle:60,1')->name('start');
             \Route::post('/{form}/profile', [PublicProductFormSubmissionController::class, 'completeProfile'])
                 ->middleware('throttle:10,1')->name('profile');
             \Route::get('/{form}/schema', [ProductFormPageController::class, 'schema'])->name('schema');

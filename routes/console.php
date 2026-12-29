@@ -89,3 +89,6 @@ Schedule::command(\App\Console\Commands\Tor\RecoverTorDeliveries::class)
     ->cron('3-59/5 * * * *')
     ->withoutOverlapping()
     ->runInBackground();
+
+Schedule::command('model:prune', ['--model' => [\App\Models\HostedFormVisit::class]])
+    ->daily()->withoutOverlapping()->onOneServer();

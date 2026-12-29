@@ -5,6 +5,7 @@ namespace App\Http\Controllers\CP\Forms;
 use App\Models\ProductForm;
 use App\Models\ProductFormSubmission;
 use App\Services\Forms\ProductFormService;
+use App\Services\Forms\HostedFormFunnel;
 use App\Services\Forms\ScopedProductFormProductSelector;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\RedirectResponse;
@@ -18,7 +19,7 @@ class ProductFormSubmissionController
         private readonly ScopedProductFormProductSelector $products,
     ) {}
 
-    public function index(Request $request, ProductForm $productForm): View
+    public function index(Request $request, ProductForm $productForm, HostedFormFunnel $funnel): View
     {
         $this->assertWorkspaceAccess($request, $productForm);
         abort_if(! $this->products->canAccessForm($request->user(), $productForm), 403, 'Hosted form is outside your active form scope.');
@@ -31,6 +32,7 @@ class ProductFormSubmissionController
             'form' => $productForm,
             'submissions' => $submissions,
             'preferenceLabels' => $preferenceLabels,
+            'funnel' => $funnel->lastThirtyDays($productForm),
         ]);
     }
 

@@ -78,6 +78,7 @@ class FoundationSubscriptionFormTest extends TestCase
         $this->withMiddleware();
         $response = $this->postJson(route('product-forms.public.submit', ['form' => 'foundation-subscribe']), [
             ...$payload,
+            '_hosted_visit' => $page->viewData('visitToken'),
             'country' => 'NGA', 'organisation' => 'Dataphyte', 'profession' => 'Researcher',
             'consent' => '1',
         ])->assertCreated()->assertJsonPath('subscription_status', 'subscribed');
@@ -86,6 +87,10 @@ class FoundationSubscriptionFormTest extends TestCase
         $this->assertSame('Ada', $subscriber->first_name);
         $this->assertSame('Researcher', $subscriber->metadata['reader_profiles'][$foundation->id]['profession']);
         $this->assertContains('Foundation Update', $response->json('subscribed_newsletters'));
+        $this->assertDatabaseHas('hosted_form_visits', [
+            'id' => $page->viewData('visitToken'), 'product_form_id' => $form->id,
+            'product_id' => null, 'started' => true, 'submitted' => true, 'consent_selected' => true,
+        ]);
         $consent = ProductFormSubmission::findOrFail($response->json('submission_id'))->metadata['consent'];
         $this->assertTrue($consent['accepted']);
         $this->assertSame(collect($form->field_definitions)->firstWhere('handle', 'consent')['label'], $consent['label']);
