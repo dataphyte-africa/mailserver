@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Mail\TorInvitationMail;
 use App\Models\TorFlow;
 use App\Models\TorInvitation;
+use App\Services\Tor\TorPdfService;
 use App\Services\Tor\TorSigningService;
 use App\Services\Tor\TorPublicUrlService;
 use App\Services\Tor\PaystackAccountService;
@@ -13,7 +14,6 @@ use App\Services\Tor\GoogleDriveOrganisationUploadStorage;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Mail;
-use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 
@@ -34,7 +34,6 @@ class TorSigningController extends Controller
 
         if ($invitation && ! $invitation->isComplete() && $invitation->status !== 'revoked') {
             Mail::to($invitation->email)->send(new TorInvitationMail($invitation));
-            $invitation->update(['status' => 'sent', 'sent_at' => now()]);
         }
 
         return back()->with('success', 'If your email is authorised, a secure signing link has been sent to it.');
@@ -46,7 +45,8 @@ class TorSigningController extends Controller
         abort_if($invitation->status === 'revoked', 403, 'This signing link has been revoked.');
         $signingUnavailableMessage = ! $invitation->isComplete() ? $this->signingUnavailableMessage($invitation->flow) : null;
         if (! $invitation->isComplete() && $invitation->status !== 'clicked') {
-            $invitation->update(['status' => 'clicked', 'clicked_at' => now(), 'delivered_at' => $invitation->delivered_at ?? now()]);
+            TorInvitation::whereKey($invitation->id)->whereNull('signed_at')->whereNotIn('status', ['signed', 'revoked', 'clicked'])
+                ->update(['status' => 'clicked', 'clicked_at' => now(), 'delivered_at' => $invitation->delivered_at ?? now()]);
         }
 
         return view('tor.public.sign', compact('invitation', 'signingUnavailableMessage'));
@@ -59,6 +59,7 @@ class TorSigningController extends Controller
         $requireLocation = $collectLocation && $invitation->flow->require_signer_location;
         $data = $request->validate([
             'agree' => ['accepted'],
+            'terms_version' => ['required', 'string', 'size:64'],
             'full_name' => ['required', 'string', 'max:255'],
             'signature_method' => ['required', \Illuminate\Validation\Rule::in($invitation->flow->allowedSignatureMethods())],
             'signature_drawn' => ['required_if:signature_method,draw', 'nullable', 'string', 'max:200000'],
@@ -83,7 +84,7 @@ class TorSigningController extends Controller
             : null;
         $signing->complete($invitation, $data, $request->file('signature_upload'), (string) $request->ip(), $signerFields['passport_photos'], app(GoogleDriveOrganisationUploadStorage::class));
 
-        return redirect()->to(route('tor.public.show', $token, false))->with('success', 'Your TOR has been signed and emailed.');
+        return redirect()->to(route('tor.public.show', $token, false))->with('success', 'Your TOR has been signed.');
     }
 
     public function banks(string $token, PaystackAccountService $paystack): array
@@ -115,13 +116,16 @@ class TorSigningController extends Controller
                 ->withErrors(['download' => 'This Terms of Reference has not been completed yet. Complete signing before downloading the record.']);
         }
 
-        if (! $invitation->signed_pdf_path || ! Storage::disk('local')->exists($invitation->signed_pdf_path)) {
+        $bytes = app(TorPdfService::class)->verifiedBytes($invitation);
+        if ($bytes === null) {
             return redirect()
                 ->to(route('tor.public.show', $token, false))
                 ->withErrors(['download' => 'Your signing record is complete, but its PDF is temporarily unavailable. Please contact the organisation.']);
         }
 
-        return Storage::disk('local')->download($invitation->signed_pdf_path, $urls->signedCopyFilename($invitation));
+        return response()->streamDownload(static function () use ($bytes) {
+            echo $bytes;
+        }, $urls->signedCopyFilename($invitation), ['Content-Type' => 'application/pdf']);
     }
 
     /** @return array{values: array<string, mixed>, passport_photos: array<string, \Illuminate\Http\UploadedFile>} */

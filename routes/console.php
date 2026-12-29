@@ -84,3 +84,8 @@ Schedule::command(ReportFocalPointApplicationHealth::class)
     ->runInBackground()
     ->onOneServer()
     ->appendOutputTo(storage_path('logs/focal-point-application-health.log'));
+
+Schedule::command(\App\Console\Commands\Tor\RecoverTorDeliveries::class)
+    ->cron('3-59/5 * * * *')
+    ->withoutOverlapping()
+    ->runInBackground();

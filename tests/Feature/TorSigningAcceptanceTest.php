@@ -39,6 +39,7 @@ class TorSigningAcceptanceTest extends TestCase
             'organisation_id' => $organisation->id, 'title' => 'Terms', 'content_html' => '<p>Terms</p>', 'status' => 'active',
             'signer_fields' => [['type' => 'passport_photo', 'handle' => 'photo', 'label' => 'Photo']],
         ]);
+        $this->flow->refresh();
         $this->invitation = $this->flow->invitations()->create(['email' => 'signer@example.test', 'token' => Str::random(80)]);
         $this->drive = $this->mock(GoogleDriveOrganisationUploadStorage::class);
     }
@@ -78,6 +79,14 @@ class TorSigningAcceptanceTest extends TestCase
         Mail::assertNothingSent();
     }
 
+    public function test_terms_edited_during_upload_require_new_acceptance(): void
+    {
+        $this->duringUpload(fn () => $this->flow->update(['content_html' => '<p>New terms</p>']));
+        $this->postJson($this->signUrl(), $this->payloadWithPhoto())->assertUnprocessable()->assertJsonValidationErrors('terms_version');
+        $this->assertNull($this->invitation->fresh()->accepted_terms_version);
+        Mail::assertNothingSent();
+    }
+
     public function test_deadline_passing_during_upload_rejects_acceptance(): void
     {
         $this->freezeTime();
@@ -93,7 +102,7 @@ class TorSigningAcceptanceTest extends TestCase
     {
         $image = UploadedFile::fake()->image('signature.jpg');
         $this->post($this->signUrl(), [
-            'agree' => 1, 'full_name' => 'Signer', 'signature_method' => 'snap', 'signature_upload' => $image,
+            'terms_version' => $this->flow->termsVersion(), 'agree' => 1, 'full_name' => 'Signer', 'signature_method' => 'snap', 'signature_upload' => $image,
         ])->assertRedirect()->assertSessionHasNoErrors();
 
         $signed = $this->invitation->fresh();
@@ -111,7 +120,7 @@ class TorSigningAcceptanceTest extends TestCase
         $winner = null;
         $this->duringUpload(function () use (&$winner) {
             $winner = app(TorSigningService::class)->complete($this->invitation, [
-                'full_name' => 'First signer', 'signature_method' => 'type',
+                'terms_version' => $this->flow->termsVersion(), 'full_name' => 'First signer', 'signature_method' => 'type',
             ], null, '127.0.0.1')->getRawOriginal();
         });
 
@@ -140,7 +149,7 @@ class TorSigningAcceptanceTest extends TestCase
         }
         Mail::assertNothingSent();
         $valid = $prefix.base64_encode($png);
-        $this->post($this->signUrl(), ['agree' => 1, 'full_name' => 'Signer', 'signature_method' => 'draw', 'signature_drawn' => $valid])
+        $this->post($this->signUrl(), ['terms_version' => $this->flow->termsVersion(), 'agree' => 1, 'full_name' => 'Signer', 'signature_method' => 'draw', 'signature_drawn' => $valid])
             ->assertRedirect()->assertSessionHasNoErrors();
         $signed = $this->invitation->fresh();
         $this->assertSame($valid, $signed->signature_data);
@@ -155,7 +164,7 @@ class TorSigningAcceptanceTest extends TestCase
     private function payloadWithPhoto(): array
     {
         return [
-            'agree' => 1, 'full_name' => 'Second signer', 'signature_method' => 'type',
+            'terms_version' => $this->flow->termsVersion(), 'agree' => 1, 'full_name' => 'Second signer', 'signature_method' => 'type',
             'signer_fields' => ['photo' => UploadedFile::fake()->image('photo.jpg')],
             'signer_field_quality' => ['photo' => 'passed'],
         ];

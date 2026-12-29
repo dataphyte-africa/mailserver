@@ -18,6 +18,7 @@
 <h1>{{ $invitation->flow->title }}</h1>
 @if($invitation->isComplete())
 <p>Your TOR was signed on {{ $invitation->signed_at->format('d M Y, H:i') }}.</p><a href="{{ route('tor.public.download', $invitation->token, false) }}">Download your signed TOR PDF</a>
+@if($errors->has('download'))<p role="alert">{{ $errors->first('download') }}</p>@endif
 @else
 @if(session('success'))<p>{{ session('success') }}</p>@endif
 @if($errors->any())<div class="errors" role="alert"><strong>Your signing could not be completed.</strong><ul>@foreach($errors->all() as $error)<li>{{ $error }}</li>@endforeach</ul></div>@endif
@@ -26,6 +27,7 @@
 <div class="errors" role="status"><strong>{{ $signingUnavailableMessage }}</strong></div>
 @else
 <form class="sign" method="POST" enctype="multipart/form-data" action="{{ route('tor.public.sign', $invitation->token, false) }}">@csrf
+<input type="hidden" name="terms_version" value="{{ $invitation->flow->termsVersion() }}">
 @foreach($invitation->flow->signerSections() as $section)
 <section class="signer-section"><h2>{{ $section['heading'] }}</h2>
 @if(filled($section['instructions'] ?? null))<p class="field-help">{{ $section['instructions'] }}</p>@endif

@@ -11,6 +11,7 @@ use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Str;
 
 class QueueTorInvitationReminders implements ShouldQueue
 {
@@ -34,11 +35,20 @@ class QueueTorInvitationReminders implements ShouldQueue
         foreach ($ids as $id) {
             DB::transaction(function () use ($flow, $id): void {
                 $invitation = $flow->invitations()->whereKey($id)->lockForUpdate()->first();
-                if (! $invitation || in_array($invitation->status, ['signed', 'revoked', 'queued'], true) || $invitation->signed_at !== null) return;
+                if (! $invitation || in_array($invitation->status, ['signed', 'revoked', 'queued'], true) || $invitation->signed_at !== null || $invitation->reminder_claim !== null) return;
                 // A retry must not resend messages accepted since this bulk request began.
                 if ($invitation->sent_at?->greaterThanOrEqualTo(\Illuminate\Support\Carbon::parse($this->requestedAt))) return;
-                $invitation->update(['status' => 'queued']);
-                Mail::to($invitation->email)->queue((new TorInvitationMail($invitation->load('flow.organisation')))->onQueue('emails')->afterCommit());
+                $claim = (string) Str::uuid();
+                $invitation->forceFill(['status' => 'queued', 'reminder_claim' => $claim, 'reminder_claimed_at' => now()])->save();
+                $mail = (new TorInvitationMail($invitation->load('flow.organisation'), $claim))->onQueue('emails');
+                DB::afterCommit(function () use ($mail, $invitation) {
+                    try {
+                        Mail::to($invitation->email)->queue($mail);
+                    } catch (\Throwable $exception) {
+                        $mail->failed($exception);
+                        throw $exception;
+                    }
+                });
             });
         }
         if ($ids->count() === 50) self::dispatch($this->flowId, $this->maxId, $this->invitationIds, (int) $ids->last(), $this->requestedAt);

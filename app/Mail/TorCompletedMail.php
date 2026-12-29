@@ -4,6 +4,7 @@ namespace App\Mail;
 
 use App\Models\TorInvitation;
 use App\Services\Tor\TorPublicUrlService;
+use App\Services\Tor\TorPdfService;
 use Illuminate\Bus\Queueable;
 use Illuminate\Mail\Mailable;
 use Illuminate\Mail\Mailables\Attachment;
@@ -46,6 +47,7 @@ class TorCompletedMail extends Mailable
             $this->copyType === 'organisation',
         );
 
-        return [Attachment::fromStorageDisk('local', $this->invitation->signed_pdf_path)->as($filename)->withMime('application/pdf')];
+        return [Attachment::fromData(fn () => app(TorPdfService::class)->verifiedBytes($this->invitation)
+            ?? throw new \RuntimeException('The signed TOR PDF could not be verified.'), $filename)->withMime('application/pdf')];
     }
 }

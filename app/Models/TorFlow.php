@@ -8,6 +8,14 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class TorFlow extends Model
 {
+    public function termsVersion(): string
+    {
+        return hash('sha256', json_encode([
+            $this->id, $this->title, $this->content_html, $this->signerSections(),
+            (bool) $this->collect_signer_location, (bool) $this->require_signer_location,
+        ], JSON_THROW_ON_ERROR));
+    }
+
     public function allowedSignatureMethods(): array
     {
         $methods = $this->signature_methods;

@@ -8,6 +8,16 @@ use Illuminate\Support\Facades\Storage;
 
 class TorPdfService
 {
+    public function verifiedBytes(TorInvitation $invitation): ?string
+    {
+        if (! $invitation->signed_pdf_path || ! $invitation->document_hash) {
+            return null;
+        }
+        $bytes = Storage::disk('local')->get($invitation->signed_pdf_path);
+
+        return is_string($bytes) && $bytes !== '' && hash_equals($invitation->document_hash, hash('sha256', $bytes)) ? $bytes : null;
+    }
+
     public function generate(TorInvitation $invitation, array $passportPhotos = []): string
     {
         $invitation->loadMissing('flow.organisation');

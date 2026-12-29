@@ -16,12 +16,28 @@ class TorInvitationMail extends Mailable
 {
     use Queueable, SerializesModels;
 
-    public function __construct(public readonly TorInvitation $invitation) {}
+    public int $tries = 3;
+    public array $backoff = [60, 300];
+
+    // Older serialized invitation messages have no reminder claim.
+    public ?string $reminderClaim = null;
+
+    public function __construct(public readonly TorInvitation $invitation, ?string $reminderClaim = null)
+    {
+        $this->reminderClaim = $reminderClaim;
+    }
 
     public function send($mailer)
     {
-        $current = $this->invitation->fresh();
+        $current = $this->invitation->fresh('flow');
         if (! $current || $current->signed_at !== null || in_array($current->status, ['signed', 'revoked'], true)) return null;
+        if ($current->reminder_claim !== $this->reminderClaim && $this->reminderClaim !== null) {
+            return null;
+        }
+        if (! $current->flow->canInviteSigners()) {
+            $this->releaseReminder();
+            return null;
+        }
         $sent = parent::send($mailer);
         if ($sent) {
             $transactionId = $sent->getSymfonySentMessage()->getOriginalMessage()->getHeaders()
@@ -30,12 +46,32 @@ class TorInvitationMail extends Mailable
             if ($transactionId) {
                 $updates['elastic_email_transaction_id'] = $transactionId;
             }
-            TorInvitation::whereKey($this->invitation->id)->update($updates);
-            TorInvitation::whereKey($this->invitation->id)->whereIn('status', ['pending', 'queued', 'sent'])
-                ->update(['status' => 'sent']);
+            $eligible = TorInvitation::whereKey($current->id)->whereNull('signed_at')->whereNotIn('status', ['signed', 'revoked']);
+            if ($this->reminderClaim !== null) {
+                $eligible->where('reminder_claim', $this->reminderClaim);
+            }
+            (clone $eligible)->update($updates);
+            (clone $eligible)->whereIn('status', ['pending', 'queued', 'sent'])->update(['status' => 'sent']);
         }
+        $this->releaseReminder();
 
         return $sent;
+    }
+
+    public function failed(\Throwable $exception): void
+    {
+        $this->releaseReminder();
+    }
+
+    private function releaseReminder(): void
+    {
+        $claim = TorInvitation::whereKey($this->invitation->id)->where('tor_flow_id', $this->invitation->tor_flow_id)
+            ->where('reminder_claim', $this->reminderClaim)->whereNull('signed_at');
+        (clone $claim)->where('status', 'queued')->update(['status' => 'failed', 'reminder_claim' => null, 'reminder_claimed_at' => null]);
+        if ($this->reminderClaim === null) {
+            return;
+        }
+        $claim->whereNotIn('status', ['signed', 'revoked'])->update(['reminder_claim' => null, 'reminder_claimed_at' => null]);
     }
 
     public function envelope(): Envelope

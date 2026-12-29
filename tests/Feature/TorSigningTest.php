@@ -11,16 +11,17 @@ use App\Models\TorFlow;
 use App\Models\TorInvitation;
 use App\Services\Tor\TorSignerRegisterService;
 use App\Services\Tor\TorPublicUrlService;
-use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Cache;
-use Tests\TestCase;
+use Illuminate\Foundation\Testing\TestCase;
+use Tests\CreatesApplication;
 
 class TorSigningTest extends TestCase
 {
-    use RefreshDatabase;
+    use CreatesApplication, DatabaseTransactions;
 
     public function test_signer_csv_import_is_processed_by_a_worker_batch(): void
     {
@@ -126,6 +127,7 @@ class TorSigningTest extends TestCase
             ->assertSessionHasErrors('download');
 
         $this->post(route('tor.public.sign', $invitation->token), [
+            'terms_version' => $invitation->flow->termsVersion(),
             'agree' => '1', 'full_name' => 'Ada Example', 'signature_method' => 'type',
             'location_consent' => '1', 'location_latitude' => '9.0765000', 'location_longitude' => '7.3986000', 'location_accuracy' => '12',
             'signer_fields' => ['bank_name_ab123' => 'Example Bank', 'agreement_cd456' => '1'],
@@ -189,6 +191,7 @@ class TorSigningTest extends TestCase
         Mail::shouldReceive('to')->twice()->andThrow(new \RuntimeException('Mailtrap unavailable'));
 
         $this->post(route('tor.public.sign', $mailFailureInvitation->token), [
+            'terms_version' => $mailFailureInvitation->flow->termsVersion(),
             'agree' => '1', 'full_name' => 'Mail Failure Example', 'signature_method' => 'type',
             'location_consent' => '1', 'location_latitude' => '9.0765000', 'location_longitude' => '7.3986000',
             'signer_fields' => ['bank_name_ab123' => 'Example Bank', 'agreement_cd456' => '1'],
@@ -250,6 +253,7 @@ class TorSigningTest extends TestCase
             ->assertDontSee('I consent to include my current location');
         $this->assertStringNotContainsString('google_maps_link', app(TorSignerRegisterService::class)->csv($withoutLocation));
         $this->post(route('tor.public.sign', $withoutLocationInvitation->token), [
+            'terms_version' => $withoutLocationInvitation->flow->termsVersion(),
             'agree' => '1',
             'full_name' => 'No Location Signer',
             'signature_method' => 'type',
@@ -282,6 +286,7 @@ class TorSigningTest extends TestCase
             ->assertSee('I consent to include my current location')
             ->assertSee('Optional.');
         $this->post(route('tor.public.sign', $optionalLocationInvitation->token), [
+            'terms_version' => $optionalLocationInvitation->flow->termsVersion(),
             'agree' => '1',
             'full_name' => 'Optional Location Signer',
             'signature_method' => 'type',
@@ -323,6 +328,7 @@ class TorSigningTest extends TestCase
             ->assertSee('I consent to include my current location')
             ->assertSee('Required to complete signing.');
         $this->post(route('tor.public.sign', $requiredLocationInvitation->token), [
+            'terms_version' => $requiredLocationInvitation->flow->termsVersion(),
             'agree' => '1',
             'full_name' => 'Required Location Signer',
             'signature_method' => 'type',
@@ -368,6 +374,7 @@ class TorSigningTest extends TestCase
         ]);
 
         $this->from(route('tor.public.show', $invitation->token))->post(route('tor.public.sign', $invitation->token), [
+            'terms_version' => $invitation->flow->termsVersion(),
             'agree' => '1', 'full_name' => 'Photo Signer', 'signature_method' => 'type',
         ])->assertSessionHasErrors([
             'signer_fields.passport_photo' => 'Please take or upload a photo for “Passport photo”, then select “Use this photo” before completing signing.',
@@ -383,6 +390,7 @@ class TorSigningTest extends TestCase
             ->assertDontSee('The signer fields.passport photo field is required.');
 
         $this->post(route('tor.public.sign', $invitation->token), [
+            'terms_version' => $invitation->flow->termsVersion(),
             'agree' => '1',
             'full_name' => 'Photo Signer',
             'signature_method' => 'type',
@@ -458,12 +466,14 @@ class TorSigningTest extends TestCase
         ])->assertOk()->assertJsonPath('data.account_name', 'Ada Example');
 
         $this->post(route('tor.public.sign', $invitation->token), [
+            'terms_version' => $invitation->flow->termsVersion(),
             'agree' => '1', 'full_name' => 'Ada Example', 'signature_method' => 'type',
             'location_consent' => '1', 'location_latitude' => '9.0765000', 'location_longitude' => '7.3986000',
             'signer_fields' => ['payment_account' => ['bank_code' => '058', 'account_number' => '0001234567']],
         ])->assertSessionHasErrors('signer_fields.payment_account.account_name_confirmed');
 
         $this->post(route('tor.public.sign', $invitation->token), [
+            'terms_version' => $invitation->flow->termsVersion(),
             'agree' => '1',
             'full_name' => 'Ada Example',
             'signature_method' => 'type',

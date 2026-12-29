@@ -9,9 +9,10 @@ use ElasticEmail\Model\EmailContent;
 use ElasticEmail\Model\EmailMessageData;
 use ElasticEmail\Model\EmailRecipient;
 use ElasticEmail\Model\BodyPart;
-use ElasticEmail\Model\EncodingType;
+use ElasticEmail\Model\MessageAttachment;
 use ElasticEmail\Model\Options;
 use GuzzleHttp\Client;
+use GuzzleHttp\ClientInterface;
 use Symfony\Component\Mailer\SentMessage;
 use Symfony\Component\Mailer\Transport\AbstractTransport;
 use Symfony\Component\Mime\MessageConverter;
@@ -20,14 +21,14 @@ class ElasticEmailTransport extends AbstractTransport
 {
     private EmailsApi $api;
 
-    public function __construct(string $apiKey)
+    public function __construct(string $apiKey, ?ClientInterface $client = null)
     {
         parent::__construct();
 
         $config = Configuration::getDefaultConfiguration()
             ->setApiKey('X-ElasticEmail-ApiKey', $apiKey);
 
-        $this->api = new EmailsApi(new Client(), $config);
+        $this->api = new EmailsApi($client ?? new Client(), $config);
     }
 
     protected function doSend(SentMessage $message): void
@@ -121,6 +122,21 @@ class ElasticEmailTransport extends AbstractTransport
         $content = new EmailContent();
         $content->setSubject($email->getSubject());
         $content->setBody($bodyParts);
+
+        $attachments = [];
+        foreach ($email->getAttachments() as $part) {
+            if ($part->getDisposition() !== 'attachment') {
+                continue;
+            }
+            $attachments[] = new MessageAttachment([
+                'binary_content' => base64_encode($part->getBody()),
+                'name' => $part->getFilename() ?? 'attachment',
+                'content_type' => $part->getMediaType().'/'.$part->getMediaSubtype(),
+            ]);
+        }
+        if ($attachments !== []) {
+            $content->setAttachments($attachments);
+        }
 
         // From address
         $fromAddresses = $email->getFrom();
