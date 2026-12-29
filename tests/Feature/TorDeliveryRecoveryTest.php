@@ -2,6 +2,8 @@
 
 namespace Tests\Feature;
 
+use App\Http\Controllers\CP\TorFlowController;
+use App\Services\Platform\CpOperatorScope;
 use App\Mail\Transport\ElasticEmailTransport;
 use App\Jobs\Tor\QueueTorInvitationReminders;
 use App\Mail\TorInvitationMail;
@@ -10,10 +12,13 @@ use App\Models\TorFlow;
 use App\Models\TorInvitation;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Foundation\Testing\TestCase;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\CreatesApplication;
 use GuzzleHttp\Client;
 use GuzzleHttp\Handler\MockHandler;
@@ -200,6 +205,38 @@ class TorDeliveryRecoveryTest extends TestCase
             ->assertSessionHas('success');
         $this->assertSame('sent', $this->invitation->fresh()->status);
         $this->assertCount(1, Mail::mailer('array')->getSymfonyTransport()->messages());
+    }
+
+    public static function resendSelections(): array
+    {
+        return [['individual'], ['selected'], ['all_unsigned']];
+    }
+
+    #[DataProvider('resendSelections')]
+    public function test_clicked_invitation_counts_toward_resend_only_after_its_claim_clears(string $selection): void
+    {
+        Bus::fake();
+        Mail::fake();
+        $flow = $this->invitation->flow;
+        $claim = (string) Str::uuid();
+        $this->invitation->forceFill(['status' => 'clicked', 'reminder_claim' => $claim, 'reminder_claimed_at' => now()])->save();
+        $this->mock(CpOperatorScope::class)->shouldReceive('organisationIds')->andReturn([$flow->organisation_id]);
+        $controller = app(TorFlowController::class);
+        $resend = fn () => $selection === 'individual'
+            ? $controller->send(Request::create('/', 'POST', ['invitation' => $this->invitation->id]), $flow)
+            : $controller->bulkResend(Request::create('/', 'POST', ['selection' => $selection, 'invitations' => [$this->invitation->id]]), $flow);
+
+        $resend();
+        $this->assertStringStartsWith('0 ', session('success'));
+        Bus::assertNotDispatched(QueueTorInvitationReminders::class);
+        $this->assertSame($claim, $this->invitation->fresh()->reminder_claim);
+
+        $this->invitation->forceFill(['reminder_claim' => null, 'reminder_claimed_at' => null])->save();
+        $resend();
+        $this->assertStringStartsWith('1 ', session('success'));
+        Bus::assertDispatchedTimes(QueueTorInvitationReminders::class, 1);
+        Mail::assertNothingSent();
+        Mail::assertNothingQueued();
     }
 
     private function sign(): void

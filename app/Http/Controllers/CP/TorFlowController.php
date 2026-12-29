@@ -255,7 +255,8 @@ class TorFlowController
         } else {
             $query->where('status', 'pending');
         }
-        $query->whereNotIn('status', ['signed', 'revoked', 'queued'])->whereNull('signed_at');
+        $query->whereNotIn('status', ['signed', 'revoked', 'queued'])
+            ->whereNull('signed_at')->whereNull('reminder_claim');
         $count = (clone $query)->count();
         if ($count > 0) {
             $ids = (clone $query)->pluck('id')->all();
@@ -275,7 +276,8 @@ class TorFlowController
             'invitations.*' => ['integer', 'distinct'],
         ]);
         $ids = $data['selection'] === 'selected' ? ($data['invitations'] ?? []) : null;
-        $query = $torFlow->invitations()->whereNotIn('status', ['signed', 'revoked', 'queued'])->whereNull('signed_at');
+        $query = $torFlow->invitations()->whereNotIn('status', ['signed', 'revoked', 'queued'])
+            ->whereNull('signed_at')->whereNull('reminder_claim');
         if ($ids !== null) $query->whereKey($ids);
         $count = (clone $query)->count();
         if ($count > 0) {
