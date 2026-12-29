@@ -61,7 +61,7 @@ class TorSigningController extends Controller
             'agree' => ['accepted'],
             'full_name' => ['required', 'string', 'max:255'],
             'signature_method' => ['required', \Illuminate\Validation\Rule::in($invitation->flow->allowedSignatureMethods())],
-            'signature_drawn' => ['nullable', 'string', 'max:200000'],
+            'signature_drawn' => ['required_if:signature_method,draw', 'nullable', 'string', 'max:200000'],
             'signature_upload' => ['nullable', 'image', 'max:5120'],
             'location_consent' => $requireLocation ? ['required', 'accepted'] : ($collectLocation ? ['sometimes', 'accepted'] : ['nullable']),
             'location_latitude' => $requireLocation ? ['required', 'numeric', 'between:-90,90'] : ['nullable', 'numeric', 'between:-90,90', 'required_with:location_longitude'],
@@ -70,9 +70,6 @@ class TorSigningController extends Controller
         ]);
         if ($data['signature_method'] === 'snap') {
             $request->validate(['signature_upload' => ['required', 'image', 'max:5120']]);
-        }
-        if ($data['signature_method'] === 'draw') {
-            $request->validate(['signature_drawn' => ['required', 'regex:/^data:image\/png;base64,/']]);
         }
         $signerFields = $this->validateSignerFields($request, $invitation, app(PaystackAccountService::class));
         $data['signer_field_values'] = $signerFields['values'];
