@@ -274,6 +274,81 @@ class OrganisationTeamTest extends TestCase
         $this->assertCount(1, $disk->allFiles());
     }
 
+    public function test_manager_can_remove_only_one_active_preference_in_the_assigned_audience(): void
+    {
+        foreach (['create_email_templates_table', 'create_subscriber_sub_groups_table', 'create_product_forms_table',
+            'create_product_form_submissions_table', 'add_ownership_columns_to_product_owned_records', 'add_private_newsletter_audiences',
+            'add_collection_handle_to_subscriber_groups_table', 'add_archive_columns_to_audience_structures',
+            'create_subscriber_sub_group_pivot_table', 'record_private_audience_member_source', 'add_newsletter_engagement_segments',
+            'create_campaign_audiences_table', 'create_campaign_sends_table', 'create_organisation_subscriber_opt_outs',
+            'create_newsletter_consent_events'] as $suffix) {
+            (require glob(database_path("migrations/*_{$suffix}.php"))[0])->up();
+        }
+        $product = Product::findOrFail($this->product);
+        $product->update(['primary_collection_handle' => 'issues']);
+        $foreignOrg = Organisation::create(['name' => 'Foreign', 'slug' => 'foreign']);
+        $foreign = Product::create(['organisation_id' => $foreignOrg->id, 'name' => 'Foreign', 'slug' => 'foreign', 'product_type' => 'newsletter',
+            'primary_collection_handle' => 'issues']);
+        $group = fn ($owner, $slug) => DB::table('subscriber_groups')->insertGetId(['organisation_id' => $owner->organisation_id,
+            'product_id' => $owner->id, 'name' => $slug, 'slug' => $slug, 'collection_handle' => 'issues']);
+        $localGroup = $group($product, 'local');
+        $foreignGroup = $group($foreign, 'foreign');
+        $segment = fn ($owner, $slug) => DB::table('subscriber_sub_groups')->insertGetId([
+            'subscriber_group_id' => $owner, 'name' => $slug, 'slug' => $slug,
+        ]);
+        $weekly = $segment($localGroup, 'weekly');
+        $daily = $segment($localGroup, 'daily');
+        $external = $segment($foreignGroup, 'external');
+        $reader = fn ($email) => DB::table('subscribers')->insertGetId(['email' => $email]);
+        $shared = $reader('shared@example.test');
+        $foreignOnly = $reader('foreign-only@example.test');
+        $optedOut = $reader('opted-out@example.test');
+        $join = fn ($id, $segment) => DB::table('subscriber_sub_group')->insertGetId(['subscriber_id' => $id, 'subscriber_sub_group_id' => $segment]);
+        $target = $join($shared, $weekly);
+        $sibling = $join($shared, $daily);
+        $other = $join($shared, $external);
+        $join($foreignOnly, $external);
+        $suppressed = $join($optedOut, $weekly);
+        app(\App\Services\Newsletter\OrganisationMailOptOut::class)->set($this->org, $optedOut, true);
+        $this->team->accept($this->recipient, $this->invite());
+        $this->actingAs($this->recipient);
+        $list = route('team.members.index', [$product, $localGroup]);
+        $remove = fn ($id) => route('team.members.destroy', [$product, $localGroup, $id]);
+        $this->get($list)->assertForbidden();
+        $this->delete($remove($target))->assertForbidden();
+        DB::table('team_product_grants')->update(['role' => 'manager']);
+        $this->get($list)->assertOk()->assertSee('shared@example.test')->assertSee('weekly')->assertSee('daily')
+            ->assertDontSee('foreign-only@example.test')->assertDontSee('opted-out@example.test');
+        $this->get(route('team.members.index', [$product, $foreignGroup]))->assertNotFound();
+        $this->get(route('team.members.index', [$foreign, $foreignGroup]))->assertForbidden();
+        $this->delete($remove($other))->assertNotFound();
+        $this->delete($remove($suppressed))->assertNotFound();
+        $this->delete($remove($target), ['subscriber_id' => $foreignOnly, 'status' => 'unsubscribed'])->assertRedirect($list);
+        $this->delete($remove($target))->assertNotFound();
+        $this->assertDatabaseCount('newsletter_consent_events', 1);
+        $event = DB::table('newsletter_consent_events')->sole();
+        $this->assertSame('team_preference_removed', $event->action);
+        $this->assertSame($this->recipient->id(), json_decode($event->choices, true)['operator_id']);
+        $this->assertDatabaseHas('subscribers', ['id' => $shared, 'status' => 'active']);
+        $this->assertDatabaseHas('subscriber_sub_group', ['id' => $sibling, 'unsubscribed_at' => null]);
+        $this->assertDatabaseHas('subscriber_sub_group', ['id' => $other, 'unsubscribed_at' => null]);
+        $this->assertDatabaseHas('subscriber_group_engagements', ['subscriber_id' => $shared, 'subscriber_group_id' => $localGroup, 'is_member' => true]);
+        $this->assertDatabaseMissing('subscriber_group_engagements', ['subscriber_group_id' => $foreignGroup]);
+        DB::statement("CREATE TRIGGER reject_consent BEFORE INSERT ON newsletter_consent_events BEGIN SELECT RAISE(ABORT, 'unavailable'); END");
+        $this->delete($remove($sibling))->assertStatus(500);
+        $this->assertDatabaseHas('subscriber_sub_group', ['id' => $sibling, 'unsubscribed_at' => null]);
+        $this->assertDatabaseHas('subscriber_group_engagements', ['subscriber_id' => $shared, 'subscriber_group_id' => $localGroup, 'is_member' => true]);
+        DB::statement('DROP TRIGGER reject_consent');
+        $this->delete($remove($sibling))->assertRedirect($list);
+        $this->assertDatabaseHas('subscriber_group_engagements', ['subscriber_id' => $shared, 'subscriber_group_id' => $localGroup, 'is_member' => false]);
+        $this->get($list)->assertOk()->assertDontSee('shared@example.test');
+        DB::table('subscriber_groups')->where('id', $localGroup)->update(['audience_scope' => 'organisation_private']);
+        $this->get($list)->assertNotFound();
+        DB::table('team_product_grants')->update(['active' => false]);
+        $this->get($list)->assertForbidden();
+        Mail::assertNothingOutgoing();
+    }
+
     public function test_product_workspace_confines_draft_changes_and_editorial_views_to_current_grants(): void
     {
         foreach (['create_email_templates_table', 'create_subscriber_sub_groups_table', 'create_product_forms_table',

@@ -17,6 +17,7 @@ class TeamProductAccess
         'entries.view' => ['editor', 'manager', 'reviewer', 'approver'],
         'assets.upload_override' => ['editor', 'manager'],
         'campaigns.edit_subject' => ['editor', 'manager'],
+        'audiences.manage_memberships' => ['manager'],
         'audiences.manage_description' => ['manager'],
         'forms.manage_headline' => ['manager'],
     ];

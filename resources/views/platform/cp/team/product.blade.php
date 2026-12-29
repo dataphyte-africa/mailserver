@@ -19,6 +19,7 @@
 @if($audiences)
 <h2>Product audiences</h2>
 @forelse($audiences as $audience)
+<a href="{{ route('team.members.index', [$product, $audience->id]) }}">Subscribers in {{ $audience->name }}</a>
 <form method="POST" action="{{ route('team.audience.description', [$product, $audience->id]) }}">@csrf @method('PATCH')
 <label>{{ $audience->name }} description <textarea name="description" required maxlength="2000">{{ $audience->description }}</textarea></label><button>Save description</button></form>
 @empty <p>No product audiences.</p> @endforelse {{ $audiences->links() }}

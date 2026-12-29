@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\CP\Platform\TeamAudienceMembershipController;
 use App\Http\Controllers\CP\Platform\TeamProductController;
 use App\Http\Controllers\Public\ElectionLocationController;
 use App\Http\Controllers\Public\FocalPointApplicationController;
@@ -33,6 +34,10 @@ Route::middleware([\App\Http\Middleware\OrganisationTeamEnabled::class, 'auth'])
         Route::post('/banner-overrides', [\App\Http\Controllers\CP\Platform\ProductBannerController::class, 'teamOverride'])
             ->middleware('throttle:20,1')->name('team.assets.upload');
         Route::patch('/campaigns/{record}/subject', [TeamProductController::class, 'update'])->whereNumber('record')->name('team.campaign.subject');
+        Route::get('/audiences/{audience}/members', [TeamAudienceMembershipController::class, 'index'])
+            ->whereNumber('audience')->name('team.members.index');
+        Route::delete('/audiences/{audience}/members/{membership}', [TeamAudienceMembershipController::class, 'destroy'])
+            ->whereNumber(['audience', 'membership'])->name('team.members.destroy');
         Route::patch('/audiences/{record}/description', [TeamProductController::class, 'update'])->whereNumber('record')->name('team.audience.description');
         Route::patch('/forms/{record}/headline', [TeamProductController::class, 'update'])->whereNumber('record')->name('team.form.headline');
     });
