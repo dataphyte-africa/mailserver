@@ -6,6 +6,7 @@ use App\Models\TorInvitation;
 use App\Models\WebhookLog;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -65,6 +66,7 @@ class TorSigningService
                 ])->save();
 
                 $path = app(TorPdfService::class)->generate($invitation, $passportPhotos);
+                DB::afterRollBack(fn () => Storage::disk('local')->delete($path));
                 $bytes = Storage::disk('local')->get($path);
                 if (! is_string($bytes) || $bytes === '') {
                     throw new \RuntimeException('The signed TOR PDF could not be stored.');
@@ -77,7 +79,13 @@ class TorSigningService
             });
         } catch (Throwable $exception) {
             foreach ($uploadedPhotoIds as $fileId) {
-                $drive->delete($fileId);
+                try {
+                    $drive->delete($fileId);
+                } catch (Throwable $cleanupError) {
+                    Log::error('TOR passport photo cleanup needs a retry.', [
+                        'invitation_id' => $invitation->id, 'drive_file_id' => $fileId, 'exception' => $cleanupError::class,
+                    ]);
+                }
             }
 
             throw $exception;
@@ -124,9 +132,9 @@ class TorSigningService
         return true;
     }
 
-    private function assertAcceptable(TorInvitation $invitation, array $data): void
+    public function assertAcceptable(TorInvitation $invitation, array $data): void
     {
-        abort_if($invitation->isComplete() || $invitation->signed_at !== null, 422, 'This TOR has already been signed.');
+        abort_if($invitation->isComplete(), 422, 'This TOR has already been signed.');
         abort_if($invitation->status === 'revoked', 403, 'This signing link has been revoked.');
         abort_unless($invitation->flow->acceptsSignatures(), 403, 'This TOR is not currently available for signing.');
         if (! in_array($data['signature_method'], $invitation->flow->allowedSignatureMethods(), true)) {
@@ -160,7 +168,13 @@ class TorSigningService
     private function signatureData(array $data, ?UploadedFile $upload): string
     {
         if ($data['signature_method'] === 'snap') {
-            return $upload->store('tor-signatures', 'local');
+            $path = $upload?->store('tor-signatures', 'local');
+            if (! $path) {
+                throw new \RuntimeException('The signature image could not be stored.');
+            }
+            DB::afterRollBack(fn () => Storage::disk('local')->delete($path));
+
+            return $path;
         }
 
         return $data['signature_method'] === 'draw' ? $data['signature_drawn'] : $data['full_name'];

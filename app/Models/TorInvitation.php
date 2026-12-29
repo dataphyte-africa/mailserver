@@ -20,6 +20,6 @@ class TorInvitation extends Model
 
     public function isComplete(): bool
     {
-        return $this->status === 'signed';
+        return $this->status === 'signed' || $this->signed_at !== null;
     }
 }

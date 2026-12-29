@@ -69,8 +69,11 @@ class GoogleDriveOrganisationUploadStorage
             return;
         }
 
-        Http::withToken($this->accessToken())->timeout(15)
+        $response = Http::withToken($this->accessToken())->timeout(15)
             ->delete('https://www.googleapis.com/drive/v3/files/'.rawurlencode($fileId).'?supportsAllDrives=true');
+        if (! $response->successful() && ! $response->notFound()) {
+            throw new RuntimeException('Google Drive could not remove the unaccepted passport photo.');
+        }
     }
 
     private function ensureFolder(string $parentId, string $name): string

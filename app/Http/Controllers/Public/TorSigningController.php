@@ -41,7 +41,7 @@ class TorSigningController extends Controller
 
     public function show(string $token, Request $request): View
     {
-        $invitation = TorInvitation::query()->where('token', $token)->with('flow.organisation')->firstOrFail();
+        $invitation = $this->invitationForToken($token)->load('flow.organisation');
         abort_if($invitation->status === 'revoked', 403, 'This signing link has been revoked.');
         $signingUnavailableMessage = ! $invitation->isComplete() ? $this->signingUnavailableMessage($invitation->flow) : null;
         if (! $invitation->isComplete() && $invitation->status !== 'clicked') {
@@ -54,7 +54,7 @@ class TorSigningController extends Controller
 
     public function sign(string $token, Request $request, TorSigningService $signing): RedirectResponse
     {
-        $invitation = TorInvitation::query()->where('token', $token)->with('flow.organisation')->firstOrFail();
+        $invitation = $this->invitationForToken($token)->load('flow.organisation');
         $collectLocation = $invitation->flow->collect_signer_location;
         $requireLocation = $collectLocation && $invitation->flow->require_signer_location;
         $data = $request->validate([
@@ -72,6 +72,7 @@ class TorSigningController extends Controller
         if ($data['signature_method'] === 'snap') {
             $request->validate(['signature_upload' => ['required', 'image', 'max:5120']]);
         }
+        $signing->assertAcceptable($invitation, $data);
         $signerFields = $this->validateSignerFields($request, $invitation, app(PaystackAccountService::class));
         $data['signer_field_values'] = $signerFields['values'];
         $data['signing_location'] = $collectLocation && ! empty($data['location_consent']) && isset($data['location_latitude'], $data['location_longitude'])
@@ -89,7 +90,7 @@ class TorSigningController extends Controller
 
     public function banks(string $token, PaystackAccountService $paystack): array
     {
-        $invitation = TorInvitation::query()->where('token', $token)->firstOrFail();
+        $invitation = $this->invitationForToken($token);
         abort_if($invitation->isComplete() || $invitation->status === 'revoked' || ! $invitation->flow->acceptsSignatures(), 403);
 
         return ['data' => $paystack->banks(), 'meta' => ['test_mode' => $paystack->isTestMode()]];
@@ -97,7 +98,7 @@ class TorSigningController extends Controller
 
     public function resolveBankAccount(string $token, Request $request, PaystackAccountService $paystack): array
     {
-        $invitation = TorInvitation::query()->where('token', $token)->firstOrFail();
+        $invitation = $this->invitationForToken($token);
         abort_if($invitation->isComplete() || $invitation->status === 'revoked' || ! $invitation->flow->acceptsSignatures(), 403);
         $data = $request->validate([
             'bank_code' => ['required', 'string', 'max:20'],
@@ -109,7 +110,8 @@ class TorSigningController extends Controller
 
     public function download(string $token, TorPublicUrlService $urls)
     {
-        $invitation = TorInvitation::query()->where('token', $token)->firstOrFail();
+        $invitation = $this->invitationForToken($token);
+        abort_if($invitation->status === 'revoked', 403, 'This signing link has been revoked.');
         if (! $invitation->isComplete()) {
             return redirect()
                 ->to(route('tor.public.show', $token, false))
@@ -126,6 +128,15 @@ class TorSigningController extends Controller
         return response()->streamDownload(static function () use ($bytes) {
             echo $bytes;
         }, $urls->signedCopyFilename($invitation), ['Content-Type' => 'application/pdf']);
+    }
+
+    private function invitationForToken(string $token): TorInvitation
+    {
+        $invitation = TorInvitation::where('token', $token)->firstOrFail();
+        // The indexed lookup may use a case-insensitive database collation.
+        abort_unless(hash_equals($invitation->token, $token), 404);
+
+        return $invitation;
     }
 
     /** @return array{values: array<string, mixed>, passport_photos: array<string, \Illuminate\Http\UploadedFile>} */

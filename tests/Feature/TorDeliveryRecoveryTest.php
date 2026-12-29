@@ -184,6 +184,24 @@ class TorDeliveryRecoveryTest extends TestCase
         $this->assertSame('revoked', $this->invitation->fresh()->status);
     }
 
+    public function test_first_invitation_publish_failure_can_be_retried_from_the_access_form(): void
+    {
+        $this->invitation->update(['status' => 'queued']);
+        $queue = \Mockery::mock(\Illuminate\Contracts\Queue\Factory::class);
+        $queue->shouldReceive('connection')->andThrow(new \RuntimeException('Publish unavailable'));
+        try {
+            (new TorInvitationMail($this->invitation))->queue($queue);
+            $this->fail('Expected first invitation publish failure.');
+        } catch (\RuntimeException $exception) {
+            $this->assertSame('Publish unavailable', $exception->getMessage());
+        }
+        $this->assertSame('failed', $this->invitation->fresh()->status);
+        $this->post(route('tor.public.access.request', $this->invitation->flow), ['email' => $this->invitation->email])
+            ->assertSessionHas('success');
+        $this->assertSame('sent', $this->invitation->fresh()->status);
+        $this->assertCount(1, Mail::mailer('array')->getSymfonyTransport()->messages());
+    }
+
     private function sign(): void
     {
         $this->post(route('tor.public.sign', $this->invitation->token), [

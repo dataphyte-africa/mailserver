@@ -36,11 +36,22 @@ class TorPdfService
             $passportImages[$handle] = $this->squarePhotoDataUri(file_get_contents($photo->getRealPath()));
         }
 
+        $signatureImage = null;
+        if ($invitation->signature_method === 'snap') {
+            $bytes = Storage::disk('local')->get($invitation->signature_data);
+            $info = $bytes ? @getimagesizefromstring($bytes) : false;
+            if (! $info) {
+                throw new \RuntimeException('The stored signature image could not be read.');
+            }
+            $signatureImage = 'data:'.$info['mime'].';base64,'.base64_encode($bytes);
+        }
+
         $pdf = Pdf::loadView('tor.pdf.signed', [
             'invitation' => $invitation,
             'headerAddress' => $address,
             'headerLogoDataUri' => $logoDataUri,
             'passportImages' => $passportImages,
+            'signatureImage' => $signatureImage,
         ])->setPaper('a4');
 
         $dompdf = $pdf->getDomPDF();
@@ -48,7 +59,9 @@ class TorPdfService
 
         $contents = $dompdf->output();
         $path = 'tor-signed/'.$invitation->flow->organisation_id.'/'.$invitation->id.'-'.$invitation->verification_code.'.pdf';
-        Storage::disk('local')->put($path, $contents);
+        if (! Storage::disk('local')->put($path, $contents)) {
+            throw new \RuntimeException('The signed TOR PDF could not be stored.');
+        }
 
         return $path;
     }

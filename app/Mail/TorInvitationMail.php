@@ -5,6 +5,7 @@ namespace App\Mail;
 use App\Models\TorInvitation;
 use App\Services\Tor\TorPublicUrlService;
 use Illuminate\Bus\Queueable;
+use Illuminate\Contracts\Queue\Factory as QueueFactory;
 use Illuminate\Mail\Mailable;
 use Illuminate\Mail\Mailables\Address;
 use Illuminate\Mail\Mailables\Content;
@@ -27,11 +28,21 @@ class TorInvitationMail extends Mailable
         $this->reminderClaim = $reminderClaim;
     }
 
+    public function queue(QueueFactory $queue)
+    {
+        try {
+            return parent::queue($queue);
+        } catch (\Throwable $exception) {
+            $this->releaseReminder();
+            throw $exception;
+        }
+    }
+
     public function send($mailer)
     {
         $current = $this->invitation->fresh('flow');
         if (! $current || $current->signed_at !== null || in_array($current->status, ['signed', 'revoked'], true)) return null;
-        if ($current->reminder_claim !== $this->reminderClaim && $this->reminderClaim !== null) {
+        if ($current->reminder_claim !== $this->reminderClaim) {
             return null;
         }
         if (! $current->flow->canInviteSigners()) {
@@ -47,11 +58,9 @@ class TorInvitationMail extends Mailable
                 $updates['elastic_email_transaction_id'] = $transactionId;
             }
             $eligible = TorInvitation::whereKey($current->id)->whereNull('signed_at')->whereNotIn('status', ['signed', 'revoked']);
-            if ($this->reminderClaim !== null) {
-                $eligible->where('reminder_claim', $this->reminderClaim);
-            }
+            $eligible->where('reminder_claim', $this->reminderClaim);
             (clone $eligible)->update($updates);
-            (clone $eligible)->whereIn('status', ['pending', 'queued', 'sent'])->update(['status' => 'sent']);
+            (clone $eligible)->whereIn('status', ['pending', 'queued', 'sent', 'failed', 'bounced'])->update(['status' => 'sent']);
         }
         $this->releaseReminder();
 

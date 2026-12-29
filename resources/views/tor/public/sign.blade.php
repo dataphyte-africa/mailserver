@@ -17,7 +17,7 @@
 </header>
 <h1>{{ $invitation->flow->title }}</h1>
 @if($invitation->isComplete())
-<p>Your TOR was signed on {{ $invitation->signed_at->format('d M Y, H:i') }}.</p><a href="{{ route('tor.public.download', $invitation->token, false) }}">Download your signed TOR PDF</a>
+<p>Your TOR was signed{{ $invitation->signed_at ? ' on '.$invitation->signed_at->format('d M Y, H:i') : '' }}.</p><a href="{{ route('tor.public.download', $invitation->token, false) }}">Download your signed TOR PDF</a>
 @if($errors->has('download'))<p role="alert">{{ $errors->first('download') }}</p>@endif
 @else
 @if(session('success'))<p>{{ session('success') }}</p>@endif

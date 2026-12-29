@@ -8,6 +8,8 @@ use App\Models\TorFlow;
 use App\Models\TorInvitation;
 use App\Services\Tor\GoogleDriveOrganisationUploadStorage;
 use App\Services\Tor\TorPdfService;
+use App\Services\Tor\TorCopyDeliveryService;
+use App\Mail\TorInvitationMail;
 use App\Services\Tor\TorSigningService;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Foundation\Testing\TestCase;
@@ -108,7 +110,7 @@ class TorSigningAcceptanceTest extends TestCase
         $signed = $this->invitation->fresh();
         $this->assertSame('snap', $signed->signature_method);
         $this->assertSame($image->getContent(), Storage::disk('local')->get($signed->signature_data));
-        Storage::disk('local')->assertExists($signed->signed_pdf_path);
+        $this->assertStringContainsString($image->getContent(), Storage::disk('local')->get($signed->signed_pdf_path));
     }
 
     public function test_overlapping_submission_keeps_only_the_winning_signature_and_pdf(): void
@@ -154,6 +156,101 @@ class TorSigningAcceptanceTest extends TestCase
         $signed = $this->invitation->fresh();
         $this->assertSame($valid, $signed->signature_data);
         Storage::disk('local')->assertExists($signed->signed_pdf_path);
+    }
+
+    public function test_storage_rollback_removes_new_files_and_allows_one_clean_retry(): void
+    {
+        $files = Storage::disk('local');
+        $files->put('existing.pdf', 'previously signed');
+        $delivery = $this->mock(TorCopyDeliveryService::class);
+        $delivery->shouldReceive('record')->once()->andThrow(new \RuntimeException('Delivery recording failed'));
+        $data = ['terms_version' => $this->flow->termsVersion(), 'signature_method' => 'snap', 'full_name' => 'Signer'];
+        $image = UploadedFile::fake()->image('signature.jpg');
+        try {
+            app(TorSigningService::class)->complete($this->invitation, $data, $image, '127.0.0.1');
+            $this->fail('Expected signing rollback.');
+        } catch (\RuntimeException $exception) {
+            $this->assertSame('Delivery recording failed', $exception->getMessage());
+        }
+        $this->assertSame(['existing.pdf'], $files->allFiles());
+        $this->assertNull($this->invitation->fresh()->signed_at);
+        Mail::assertNothingSent();
+        $this->app->forgetInstance(TorCopyDeliveryService::class);
+        $signed = app(TorSigningService::class)->complete($this->invitation, $data, $image, '127.0.0.1');
+        $files->assertExists([$signed->signed_pdf_path, $signed->signature_data, 'existing.pdf']);
+        Mail::assertSent(TorCompletedMail::class, 1);
+    }
+
+    public function test_one_failed_photo_cleanup_does_not_hide_the_signing_error_or_skip_other_photos(): void
+    {
+        $this->drive->shouldReceive('uploadTorPassportPhoto')->twice()->andReturn(
+            ['id' => 'photo-one', 'url' => 'https://example.test/one', 'filename' => 'one.jpg'],
+            ['id' => 'photo-two', 'url' => 'https://example.test/two', 'filename' => 'two.jpg'],
+        );
+        $this->drive->shouldReceive('delete')->once()->with('photo-one')->andThrow(new \RuntimeException('Cleanup unavailable'));
+        $this->drive->shouldReceive('delete')->once()->with('photo-two');
+        $this->mock(TorPdfService::class)->shouldReceive('generate')->once()->andThrow(new \RuntimeException('PDF unavailable'));
+        try {
+            app(TorSigningService::class)->complete($this->invitation, [
+                'terms_version' => $this->flow->termsVersion(), 'signature_method' => 'type', 'full_name' => 'Signer',
+            ], null, '127.0.0.1', ['one' => UploadedFile::fake()->image('one.jpg'), 'two' => UploadedFile::fake()->image('two.jpg')], $this->drive);
+            $this->fail('Expected PDF failure.');
+        } catch (\RuntimeException $exception) {
+            $this->assertSame('PDF unavailable', $exception->getMessage());
+        }
+        $this->assertNull($this->invitation->fresh()->signed_at);
+        Mail::assertNothingSent();
+    }
+
+    public function test_unsuccessful_signature_write_leaves_invitation_unsigned(): void
+    {
+        $image = \Mockery::mock(UploadedFile::class);
+        $image->shouldReceive('store')->once()->andReturn(false);
+        try {
+            app(TorSigningService::class)->complete($this->invitation, [
+                'terms_version' => $this->flow->termsVersion(), 'signature_method' => 'snap', 'full_name' => 'Signer',
+            ], $image, '127.0.0.1');
+            $this->fail('Expected storage failure.');
+        } catch (\RuntimeException $exception) {
+            $this->assertSame('The signature image could not be stored.', $exception->getMessage());
+        }
+        $this->assertNull($this->invitation->fresh()->signed_at);
+        $this->assertSame([], Storage::disk('local')->allFiles());
+        Mail::assertNothingSent();
+    }
+
+    public function test_link_holder_can_confirm_their_name_and_keep_the_verified_copy_after_close(): void
+    {
+        $this->invitation->update(['expected_name' => 'Invited name']);
+        $this->post($this->signUrl(), [
+            'terms_version' => $this->flow->termsVersion(), 'signature_method' => 'type', 'full_name' => 'Confirmed name', 'agree' => 1,
+        ])->assertSessionHasNoErrors();
+        $signed = $this->invitation->fresh();
+        $this->assertSame('Confirmed name', $signed->signer_name);
+        $this->assertSame('Invited name', $signed->expected_name);
+        $this->flow->update(['signing_deadline' => now()->subMinute()]);
+        $signed->update(['status' => 'clicked']);
+        $this->get(route('tor.public.show', $signed->token))->assertSee('Download your signed TOR PDF')->assertDontSee('Complete signing');
+        $this->assertSame(Storage::disk('local')->get($signed->signed_pdf_path),
+            $this->get(route('tor.public.download', $signed->token))->assertOk()->streamedContent());
+        $this->get(route('tor.public.banks', $signed->token))->assertForbidden();
+        $this->get(route('tor.public.access', $this->flow))->assertNotFound();
+        $signed->update(['status' => 'revoked']);
+        $this->get(route('tor.public.download', $signed->token))->assertForbidden();
+    }
+
+    public function test_access_requests_only_send_to_invited_addresses_and_token_lookup_is_exact(): void
+    {
+        $url = route('tor.public.access.request', $this->flow);
+        $this->post($url, ['email' => 'unknown@example.test'])->assertRedirect()->assertSessionHas('success');
+        Mail::assertNothingSent();
+        $this->post($url, ['email' => strtoupper($this->invitation->email)])->assertRedirect()->assertSessionHas('success');
+        Mail::assertSent(TorInvitationMail::class, fn ($mail) => $mail->hasTo($this->invitation->email));
+        $this->invitation->update(['token' => 'CaseSensitiveTestToken', 'status' => 'revoked']);
+        $this->post($url, ['email' => $this->invitation->email])->assertSessionHas('success');
+        Mail::assertSent(TorInvitationMail::class, 1);
+        $this->get(route('tor.public.show', strtolower($this->invitation->token)))->assertNotFound();
+        $this->get(route('tor.public.show', $this->invitation->token))->assertForbidden();
     }
 
     private function signUrl(): string

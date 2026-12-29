@@ -33,5 +33,5 @@ Location: {{ $invitation->latitude }}, {{ $invitation->longitude }}@if($invitati
 @endif
 @endforeach
 @endforeach
-<p><strong>Signature</strong></p>@if($invitation->signature_method === 'snap')<img class="signature" src="{{ storage_path('app/private/'.$invitation->signature_data) }}">@elseif($invitation->signature_method === 'draw')<img class="signature" src="{{ $invitation->signature_data }}">@else<p style="font-family:cursive;font-size:24pt">{{ $invitation->signer_name }}</p>@endif</section>
+<p><strong>Signature</strong></p>@if($invitation->signature_method === 'snap')<img class="signature" src="{{ $signatureImage }}">@elseif($invitation->signature_method === 'draw')<img class="signature" src="{{ $invitation->signature_data }}">@else<p style="font-family:cursive;font-size:24pt">{{ $invitation->signer_name }}</p>@endif</section>
 </body></html>
