@@ -17,7 +17,7 @@ use App\Http\Controllers\Public\ProductFormPageController;
 use App\Http\Controllers\Public\ProductFormSubmissionController as PublicProductFormSubmissionController;
 use App\Http\Middleware\EnforceCpOwnership;
 use App\Services\Platform\CpOperatorScope;
-use Illuminate\Foundation\Http\Middleware\ValidateCsrfToken;
+use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
 use Illuminate\Support\ServiceProvider;
 use Statamic\Facades\CP\Nav;
 use Statamic\Facades\User;
@@ -181,11 +181,11 @@ class FormDataCollectionServiceProvider extends ServiceProvider
                 ->middleware('throttle:10,1')->name('profile');
             \Route::get('/{form}/schema', [ProductFormPageController::class, 'schema'])->name('schema');
             \Route::post('/{form}/submit', [PublicProductFormSubmissionController::class, 'store'])
-                ->withoutMiddleware([ValidateCsrfToken::class])
+                ->withoutMiddleware([PreventRequestForgery::class])
                 ->middleware('throttle:10,1')
                 ->name('submit');
             \Route::post('/{form}', [PublicProductFormSubmissionController::class, 'store'])
-                ->withoutMiddleware([ValidateCsrfToken::class])
+                ->withoutMiddleware([PreventRequestForgery::class])
                 ->middleware('throttle:10,1')
                 ->name('legacy-submit');
         });

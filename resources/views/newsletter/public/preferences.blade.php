@@ -28,6 +28,7 @@
 
         <form id="preference-form" method="post" action="{{ $formUrl }}">
             @csrf
+            <input type="hidden" name="intent" value="subscriptions">
             <div class="preference-toolbar">
                 <h2>Product newsletters</h2>
                 <div>
@@ -47,7 +48,7 @@
                     @endif
                     @foreach($group->subGroups as $subGroup)
                         <label class="preference-choice">
-                            <input type="{{ $group->subGroups->count() > 1 ? 'radio' : 'checkbox' }}" name="{{ $group->subGroups->count() > 1 ? 'sub_groups['.$group->id.']' : 'sub_groups[]' }}" value="{{ $subGroup->id }}" @checked(in_array((int) $subGroup->id, $activeSubGroupIds, true))>
+                            <input type="{{ $group->subGroups->count() > 1 ? 'radio' : 'checkbox' }}" name="sub_groups[{{ $group->id }}]" value="{{ $subGroup->id }}" @checked(in_array((int) $subGroup->id, $activeSubGroupIds, true))>
                             <span>{{ $group->subGroups->count() > 1 ? $subGroup->name : 'Receive '.($group->product?->name ?? $group->name).' emails' }}</span>
                         </label>
                     @endforeach
@@ -58,9 +59,15 @@
             <p id="all-unchecked-message" class="preference-callout" role="status" aria-live="polite" @if($activeSubGroupIds !== []) hidden @endif>
                 When you save, you will stop all updates and newsletter content from {{ $organisation->name }}, including private audience mail. Essential messages such as application receipts may still be sent.
             </p>
+            <button class="preference-submit" type="submit">Save newsletter choices</button>
+            @if($mode !== 'unsubscribe')<a class="preference-website" href="{{ $unsubscribeUrl }}">Manage or unsubscribe</a>@endif
+        </form>
+        <form method="post" action="{{ $formUrl }}">
+            @csrf
+            <input type="hidden" name="intent" value="profile">
             <fieldset class="preference-group reader-profile">
                 <legend>Reader details</legend>
-                <p>Optional. Update the details associated with this email address.</p>
+                <p>First and last names are shared across your subscriptions. Other details are specific to {{ $organisation->name }}.</p>
                 <label>First name <input type="text" name="first_name" value="{{ old('first_name', $subscriber->first_name) }}" autocomplete="given-name"></label>
                 <label>Last name <input type="text" name="last_name" value="{{ old('last_name', $subscriber->last_name) }}" autocomplete="family-name"></label>
                 <label>Country <select name="country">
@@ -78,8 +85,7 @@
                     @endforeach
                 </select></label>
             </fieldset>
-            <button class="preference-submit" type="submit">Save my choices</button>
-            @if($mode !== 'unsubscribe')<a class="preference-website" href="{{ $unsubscribeUrl }}">Manage or unsubscribe</a>@endif
+            <button class="preference-submit" type="submit">Save profile</button>
         </form>
         @if($organisation->website_url)<a class="preference-website" href="{{ $organisation->website_url }}" rel="noopener noreferrer">Visit {{ $organisation->name }}</a>@endif
         @foreach($organisation->publicAddresses() as $office)

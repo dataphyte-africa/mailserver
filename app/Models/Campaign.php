@@ -106,6 +106,7 @@ class Campaign extends Model
                 COUNT(*) as total_recipients,
                 SUM(status IN ("sent","delivered","opened","clicked")) as total_sent,
                 SUM(status = "queued") as total_queued,
+                SUM(status = "skipped") as total_skipped,
                 SUM(status IN ("delivered","opened","clicked")) as total_delivered,
                 SUM(status IN ("failed","bounced","complained")) as total_failed,
                 SUM(opened_at IS NOT NULL) as total_opened,

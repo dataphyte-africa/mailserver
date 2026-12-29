@@ -31,9 +31,9 @@ class CampaignSendRetryService
         return (clone $this->retryableFailuresQuery($campaignId))->count();
     }
 
-    public function requeueRetryableFailures(int|string|null $campaignId = null): int
+    public function requeueRetryableFailures(int|string|null $campaignId = null, ?array $sendIds = null): int
     {
-        return $this->retryableFailuresQuery($campaignId)->update([
+        return $this->retryableFailuresQuery($campaignId)->when($sendIds !== null, fn ($query) => $query->whereKey($sendIds))->update([
             'status'       => 'queued',
             'failed_at'    => null,
             'bounced_at'   => null,

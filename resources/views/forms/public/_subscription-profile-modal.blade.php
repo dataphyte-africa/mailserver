@@ -48,6 +48,7 @@
                                 <span><strong>Also subscribe to {{ $group->product?->name ?? $group->name }}</strong><small>{{ $group->description ?: 'Get updates from this newsletter too.' }}</small></span>
                             </label>
                         @endforeach
+                        <button type="submit" name="action" value="subscribe_recommended" formnovalidate>Subscribe to selected newsletters</button>
                     </div>
                 @endif
                 <h3 class="profile-dialog__profile-heading">Complete your reader profile <small>(optional)</small></h3>

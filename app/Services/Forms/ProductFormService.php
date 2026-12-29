@@ -323,13 +323,12 @@ class ProductFormService
 
     public function assertAllowedOrigin(ProductForm $form, Request $request): void
     {
-        $origin = $this->normalizeOrigin($request->headers->get('Origin'));
-
-        if ($origin === null) {
+        if (! $request->headers->has('Origin')) {
             return;
         }
 
-        if (! in_array($origin, $this->allowedOrigins($form), true)) {
+        $origin = $this->normalizeOrigin($request->headers->get('Origin'));
+        if ($origin === null || ! in_array($origin, $this->allowedOrigins($form), true)) {
             throw new HttpException(403, 'This origin is not allowed for the selected form.');
         }
     }
@@ -370,6 +369,16 @@ class ProductFormService
 
         if ($form->mode !== 'subscription') {
             return ProductFormSubmission::query()->create($attributes);
+        }
+
+        $consent = collect($form->field_definitions)->firstWhere('handle', 'consent');
+        if ($consent && $consent['type'] === 'checkbox') {
+            $attributes['metadata']['consent'] = [
+                'accepted' => filter_var($validated['consent'] ?? false, FILTER_VALIDATE_BOOLEAN),
+                'label' => $consent['label'],
+                'privacy_url' => $form->settings['privacy_url'] ?? null,
+                'preference_ids' => $validated['preferences'],
+            ];
         }
 
         return DB::transaction(function () use ($form, $validated, $attributes): ProductFormSubmission {
@@ -901,7 +910,11 @@ class ProductFormService
 
         $scheme = Str::lower($parts['scheme']);
         $host = Str::lower($parts['host']);
-        $port = isset($parts['port']) ? ':'.$parts['port'] : '';
+        if (! in_array($scheme, ['http', 'https'], true)) {
+            return null;
+        }
+        $defaultPort = $scheme === 'https' ? 443 : 80;
+        $port = isset($parts['port']) && $parts['port'] !== $defaultPort ? ':'.$parts['port'] : '';
 
         return sprintf('%s://%s%s', $scheme, $host, $port);
     }

@@ -26,13 +26,13 @@ class SubscriberEnrollmentService
         return $this->enrollPreferences($managedIds, $selectedIds, $names, $metadata, $request, $group->getKey());
     }
 
-    public function enrollPreferences(array $managedIds, array $selectedIds, array $names, array $metadata, Request $request, ?int $groupId = null): array
+    public function enrollPreferences(array $managedIds, array $selectedIds, array $names, array $metadata, Request $request, ?int $groupId = null, ?Subscriber $newSubscriber = null): array
     {
-        return DB::transaction(function () use ($groupId, $managedIds, $selectedIds, $names, $metadata, $request): array {
-            $subscriber = Subscriber::query()->firstOrNew([
+        return DB::transaction(function () use ($groupId, $managedIds, $selectedIds, $names, $metadata, $request, $newSubscriber): array {
+            $subscriber = $newSubscriber ?? Subscriber::query()->firstOrNew([
                 'email' => strtolower(trim((string) ($names['email'] ?? ''))),
             ]);
-            $wasExisting = $subscriber->exists;
+            $wasExisting = $subscriber->exists && ! $subscriber->wasRecentlyCreated;
             $previousStatus = $subscriber->status;
             if (in_array($previousStatus, ['erased', 'bounced', 'complained'], true)) {
                 throw ValidationException::withMessages([

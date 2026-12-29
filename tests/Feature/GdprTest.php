@@ -46,8 +46,11 @@ class GdprTest extends TestCase
             'status'     => 'active',
         ]);
 
+        $organisation = \App\Models\Organisation::create(['name' => 'Local', 'slug' => 'local']);
+        app(\App\Services\Newsletter\NewsletterConsentHistory::class)->record($subscriber, $organisation->id, 'signup', ['added' => []]);
         $this->callErase($subscriber);
 
+        $this->assertDatabaseMissing('newsletter_consent_events', ['subscriber_id' => $subscriber->id]);
         $fresh = $subscriber->fresh();
 
         $this->assertEquals('erased', $fresh->status);

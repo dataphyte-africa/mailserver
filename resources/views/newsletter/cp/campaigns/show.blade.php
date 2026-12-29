@@ -447,11 +447,14 @@
         </div>
         @endif
 
-        @if(! $legacyReadOnly && ($stats['total_failed'] ?? 0) > 0)
+        @if($campaign->status === 'partial')
+            <p>{{ (int) $stats['total_sent'] }} sent · {{ (int) $stats['total_failed'] }} failed · {{ (int) $stats['total_skipped'] }} skipped</p>
+        @endif
+        @if(! $legacyReadOnly && ($stats['retryable_failed'] ?? 0) > 0)
         <div class="card p-6 border-blue-300">
             <h2 class="text-sm font-semibold text-blue mb-2">Retry Failed Sends</h2>
             <p class="text-xs text-grey-60 mb-3">
-                Requeue retryable failed sends for this campaign and resume processing from the control panel.
+                {{ (int) $stats['retryable_failed'] }} failed deliveries can be retried.
             </p>
             <form method="POST" action="{{ cp_route('newsletter.campaigns.retry-failed', $campaign) }}">
                 @csrf

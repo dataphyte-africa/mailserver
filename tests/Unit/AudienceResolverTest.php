@@ -114,6 +114,26 @@ class AudienceResolverTest extends TestCase
         $this->assertCount(1, $resolved);
     }
 
+    public function test_dispatch_and_delivery_agree_on_owned_and_archived_audiences(): void
+    {
+        $org = \App\Models\Organisation::create(['name' => 'Local', 'slug' => 'local']);
+        $other = \App\Models\Organisation::create(['name' => 'Other', 'slug' => 'other']);
+        $campaign = Campaign::factory()->create(['organisation_id' => $org->id]);
+        $group = SubscriberGroup::factory()->create(['organisation_id' => $other->id]);
+        $choice = SubscriberSubGroup::factory()->create(['subscriber_group_id' => $group->id]);
+        $reader = Subscriber::factory()->create();
+        $reader->subGroups()->attach($choice->id, ['subscribed_at' => now()]);
+        CampaignAudience::create(['campaign_id' => $campaign->id, 'targetable_type' => 'subscriber_group',
+            'targetable_id' => $group->id, 'send_to_all' => true]);
+        $this->assertCount(0, $this->resolver->resolve($campaign->fresh()));
+        $this->assertFalse($this->resolver->includesSubscriber($campaign->fresh(), $reader));
+        $group->update(['organisation_id' => $org->id]);
+        $this->assertTrue($this->resolver->includesSubscriber($campaign->fresh(), $reader));
+        $choice->update(['archived_at' => now()]);
+        $this->assertCount(0, $this->resolver->resolve($campaign->fresh()));
+        $this->assertFalse($this->resolver->includesSubscriber($campaign->fresh(), $reader));
+    }
+
     public function test_returns_empty_when_no_audiences(): void
     {
         $campaign = Campaign::factory()->create();

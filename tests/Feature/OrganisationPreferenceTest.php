@@ -66,6 +66,23 @@ class OrganisationPreferenceTest extends TestCase
             ->includesSubscriber($campaign->load('audiences.targetable'), $subscriber->fresh()));
     }
 
+    public function test_signed_profile_only_saves_preserve_subscriptions_and_other_organisation_profiles(): void
+    {
+        [$org, $choice] = $this->audience('Insight', 'insight_newsletters', 'Data Dive', true);
+        [$other, $otherChoice] = $this->audience('Foundation', 'foundation_newsletters', 'Weekly', true);
+        $subscriber = Subscriber::factory()->create(['status' => 'active', 'metadata' => ['reader_profiles' => [$other->id => ['profession' => 'Editor']]]]);
+        $subscriber->allSubGroups()->attach([$choice->id, $otherChoice->id], ['subscribed_at' => now()]);
+        $url = app(NewsletterPublicUrlService::class)->preferencesUpdateUrl($subscriber, 'insight_newsletters', $org);
+        $this->post($url, ['profession' => 'Analyst'])->assertOk()->assertSee('Profile saved');
+        $this->post($url, ['intent' => 'profile', 'organisation_opt_out' => 1, 'first_name' => 'Ada'])->assertOk();
+        $subscriber->refresh();
+        $this->assertSame('Ada', $subscriber->first_name);
+        $this->assertSame('Analyst', $subscriber->metadata['reader_profiles'][$org->id]['profession']);
+        $this->assertSame('Editor', $subscriber->metadata['reader_profiles'][$other->id]['profession']);
+        $this->assertEqualsCanonicalizing([$choice->id, $otherChoice->id], $subscriber->subGroups()->get()->modelKeys());
+        $this->assertFalse(app(OrganisationMailOptOut::class)->has($org->id, $subscriber->id));
+    }
+
     public function test_uncheck_all_removes_only_this_organisation_and_updates_global_status_when_empty(): void
     {
         [, $choice] = $this->audience('Insight', 'insight_newsletters', 'Data Dive', true);
@@ -73,7 +90,9 @@ class OrganisationPreferenceTest extends TestCase
         $subscriber->allSubGroups()->attach($choice->id, ['subscribed_at' => now()]);
         $url = app(NewsletterPublicUrlService::class)->unsubscribeProcessUrl($subscriber, 'insight_newsletters');
 
-        $this->post($url, [])->assertOk()->assertSee('You have stopped non-essential emails');
+        $this->post($url, [])->assertOk()->assertSee('Confirm unsubscribe')->assertSee('private audience mail');
+        $this->assertTrue($subscriber->subGroups()->whereKey($choice->id)->exists());
+        $this->post($url, ['organisation_opt_out' => '1'])->assertOk()->assertSee('You have stopped non-essential emails');
 
         $this->assertSame('unsubscribed', $subscriber->fresh()->status);
         $this->assertTrue(app(OrganisationMailOptOut::class)->has($choice->group->organisation_id, $subscriber->id));
@@ -112,7 +131,7 @@ class OrganisationPreferenceTest extends TestCase
         ])->assertStatus(422);
         $this->assertTrue($subscriber->subGroups()->whereKey($private->id)->exists());
 
-        $this->post($urls->preferencesUpdateUrl($subscriber, 'insight_newsletters'), [])->assertOk();
+        $this->post($urls->preferencesUpdateUrl($subscriber, 'insight_newsletters'), ['organisation_opt_out' => 1])->assertOk();
         $this->assertFalse($subscriber->subGroups()->where('purpose', 'preference')->exists());
     }
 
@@ -186,7 +205,7 @@ class OrganisationPreferenceTest extends TestCase
         app(GroupEngagementService::class)->syncForSubscriber($subscriber);
         $url = app(NewsletterPublicUrlService::class)->preferencesUpdateUrl($subscriber, 'insight_newsletters', $organisation);
 
-        $this->post($url, [])->assertOk();
+        $this->post($url, ['organisation_opt_out' => 1])->assertOk();
         $this->assertFalse($subscriber->subGroups()->whereKey($productChoice->id)->exists());
         $this->assertTrue($subscriber->subGroups()->whereKey($privateChoice->id)->exists());
         $this->assertTrue(app(OrganisationMailOptOut::class)->has($organisation->id, $subscriber->id));

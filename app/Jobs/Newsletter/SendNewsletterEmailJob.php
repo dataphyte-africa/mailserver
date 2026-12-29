@@ -36,6 +36,25 @@ class SendNewsletterEmailJob implements ShouldQueue
 
     public function handle(): void
     {
+        $lockSeconds = $this->timeout + 60;
+        $lock = Cache::lock('newsletter-delivery-'.$this->campaignSendId, $lockSeconds);
+        if (! $lock->get()) {
+            if ($this->job !== null) {
+                $this->release($lockSeconds);
+            }
+
+            return;
+        }
+
+        try {
+            $this->sendIfEligible();
+        } finally {
+            $lock->release();
+        }
+    }
+
+    private function sendIfEligible(): void
+    {
         $send = CampaignSend::with(['campaign', 'subscriber'])->find($this->campaignSendId);
 
         if (! $send) {
@@ -63,14 +82,14 @@ class SendNewsletterEmailJob implements ShouldQueue
             return;
         }
 
+        $this->throttleSendRate();
+        $subscriber->refresh();
         if (! app(AudienceResolver::class)->includesSubscriber($campaign->load('audiences.targetable'), $subscriber)) {
             $send->update(['status' => 'skipped', 'bounce_reason' => 'No longer eligible for this audience']);
             return;
         }
 
         try {
-            $this->throttleSendRate();
-
             $mailable = new NewsletterMailable($campaign, $subscriber, (string) $send->id);
 
             $sentMessage = Mail::to($subscriber->email, $subscriber->full_name)
@@ -108,14 +127,11 @@ class SendNewsletterEmailJob implements ShouldQueue
 
     public function failed(\Throwable $exception): void
     {
-        $send = CampaignSend::find($this->campaignSendId);
-        if ($send && $send->status !== 'bounced') {
-            $send->update([
-                'status'       => 'failed',
-                'failed_at'    => now(),
-                'bounce_reason' => substr($exception->getMessage(), 0, 255),
-            ]);
-        }
+        CampaignSend::whereKey($this->campaignSendId)->whereIn('status', ['queued', 'failed'])->update([
+            'status' => 'failed',
+            'failed_at' => now(),
+            'bounce_reason' => substr($exception->getMessage(), 0, 255),
+        ]);
     }
 
     /* ------------------------------------------------------------------ */

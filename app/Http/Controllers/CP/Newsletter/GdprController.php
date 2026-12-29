@@ -46,6 +46,13 @@ class GdprController extends Controller
                 'unsubscribed_at'  => $subscriber->unsubscribed_at?->toIso8601String(),
                 'created_at'       => $subscriber->created_at->toIso8601String(),
             ],
+            'newsletter_consent_history' => DB::table('newsletter_consent_events')
+                ->where('subscriber_id', $subscriber->id)->orderBy('id')->get(['organisation_id', 'action', 'choices', 'recorded_at'])
+                ->map(function ($event) {
+                    $event->choices = json_decode($event->choices, true);
+
+                    return $event;
+                }),
             'subscriptions' => $subscriber->allSubGroups()
                 ->with('group:id,name,slug')
                 ->get()
@@ -140,6 +147,7 @@ class GdprController extends Controller
 
             // Detach all sub-group memberships
             $subscriber->allSubGroups()->detach();
+            DB::table('newsletter_consent_events')->where('subscriber_id', $subscriber->id)->delete();
         });
 
         return redirect(cp_route('newsletter.subscribers.index'))

@@ -193,6 +193,7 @@ class CampaignController extends Controller
         $campaign->load('audiences.targetable');
 
         $stats = $campaign->stats();
+        $stats['retryable_failed'] = app(CampaignSendRetryService::class)->countRetryableFailures($campaign->id);
 
         $entry = $campaign->entry_id
             ? Entry::find($campaign->entry_id)

@@ -176,8 +176,11 @@ class ProductFormPlatformTest extends TestCase
             ->assertSee('Also subscribe to Policy Point');
 
         $this->post(route('product-forms.public.profile', ['form' => $form->slug]), [
-            'action' => 'save', 'first_name' => 'Jane',
+            'action' => 'subscribe_recommended',
             'recommended_preferences' => [$choices[1]->getKey()],
+        ])->assertRedirect();
+        $this->post(route('product-forms.public.profile', ['form' => $form->slug]), [
+            'action' => 'save', 'first_name' => 'Jane',
         ])->assertRedirect();
         $subscriber = Subscriber::query()->where('email', 'new-reader@example.test')->firstOrFail();
         $this->assertSame('Jane', $subscriber->first_name);

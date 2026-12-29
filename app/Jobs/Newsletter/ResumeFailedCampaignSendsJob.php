@@ -3,13 +3,14 @@
 namespace App\Jobs\Newsletter;
 
 use App\Models\Campaign;
-use App\Models\CampaignSend;
+use App\Services\Newsletter\AudienceResolver;
 use App\Services\Newsletter\CampaignSendRetryService;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
 class ResumeFailedCampaignSendsJob implements ShouldQueue
@@ -30,30 +31,30 @@ class ResumeFailedCampaignSendsJob implements ShouldQueue
             return;
         }
 
-        $requeued = $retryService->requeueRetryableFailures($campaign->id);
+        $retryService->retryableFailuresQuery($campaign->id)->chunkById(500, function ($candidates) use ($campaign, $retryService) {
+            DB::transaction(function () use ($campaign, $candidates, $retryService) {
+                $sends = $retryService->retryableFailuresQuery($campaign->id)->whereKey($candidates->modelKeys())
+                    ->with('subscriber')->lockForUpdate()->get();
+                $campaign->load('audiences.targetable');
+                $resolver = app(AudienceResolver::class);
+                [$eligible, $skipped] = $sends->partition(fn ($send) => $send->subscriber
+                    && $resolver->includesSubscriber($campaign, $send->subscriber));
+                if ($skipped->isNotEmpty()) {
+                    $campaign->sends()->whereKey($skipped->modelKeys())->update([
+                        'status' => 'skipped', 'bounce_reason' => 'No longer eligible for this audience',
+                    ]);
+                }
+                $ids = $eligible->modelKeys();
+                if ($ids === []) {
+                    return;
+                }
 
-        if ($requeued === 0) {
-            Log::info("ResumeFailedCampaignSendsJob: campaign {$campaign->id} had no retryable failed sends");
-            return;
-        }
-
-        $campaign->forceFill([
-            'status' => 'sending',
-        ])->save();
-
-        $dispatched = 0;
-
-        CampaignSend::query()
-            ->where('campaign_id', $campaign->id)
-            ->where('status', 'queued')
-            ->orderBy('id')
-            ->chunkById(500, function ($sends) use (&$dispatched) {
-                foreach ($sends as $send) {
-                    SendNewsletterEmailJob::dispatch($send->id)->onQueue('emails');
-                    $dispatched++;
+                $retryService->requeueRetryableFailures($campaign->id, $ids);
+                $campaign->update(['status' => 'sending']);
+                foreach ($ids as $id) {
+                    SendNewsletterEmailJob::dispatch($id)->onQueue('emails')->afterCommit();
                 }
             });
-
-        Log::info("ResumeFailedCampaignSendsJob: campaign {$campaign->id} requeued {$requeued} sends and dispatched {$dispatched} resend jobs");
+        });
     }
 }

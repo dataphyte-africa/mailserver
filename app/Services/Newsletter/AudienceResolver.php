@@ -29,10 +29,13 @@ class AudienceResolver
      */
     public function resolve(Campaign $campaign): Collection
     {
+        if (! $this->activeOwnership($campaign)) {
+            return collect();
+        }
         $subscriberIds = collect();
 
         foreach ($campaign->audiences as $audience) {
-            $ids = $this->resolveAudienceRow($audience);
+            $ids = $this->resolveAudienceRow($campaign, $audience);
             $subscriberIds = $subscriberIds->merge($ids);
         }
 
@@ -51,7 +54,7 @@ class AudienceResolver
 
     public function includesSubscriber(Campaign $campaign, Subscriber $subscriber): bool
     {
-        if ($subscriber->status !== 'active'
+        if ($subscriber->status !== 'active' || ! $this->activeOwnership($campaign)
             || $this->optedOut((int) $campaign->organisation_id, (int) $subscriber->getKey())) {
             return false;
         }
@@ -59,8 +62,7 @@ class AudienceResolver
         foreach ($campaign->audiences as $audience) {
             $target = $audience->targetable;
             $group = $target instanceof SubscriberGroup ? $target : $target?->group;
-            if (! $group || $group->isArchived()
-                || (int) $group->organisation_id !== (int) $campaign->organisation_id) {
+            if (! $this->eligibleGroup($campaign, $group)) {
                 continue;
             }
             if ($subscriber->groupEngagements()->where('subscriber_group_id', $group->getKey())
@@ -68,7 +70,7 @@ class AudienceResolver
                 continue;
             }
             if (! $subscriber->subGroups()->where('subscriber_group_id', $group->getKey())
-                ->where('purpose', 'preference')->exists()) {
+                ->where('purpose', 'preference')->whereNull('subscriber_sub_groups.archived_at')->exists()) {
                 continue;
             }
             if ($target instanceof SubscriberGroup) {
@@ -93,11 +95,12 @@ class AudienceResolver
     /**
      * Returns subscriber IDs for a single audience row.
      */
-    private function resolveAudienceRow(CampaignAudience $audience): Collection
+    private function resolveAudienceRow(Campaign $campaign, CampaignAudience $audience): Collection
     {
         $target = $audience->targetable;
 
-        if (! $target) {
+        $group = $target instanceof SubscriberGroup ? $target : $target?->group;
+        if (! $this->eligibleGroup($campaign, $group) || $target->isArchived()) {
             return collect();
         }
 
@@ -114,6 +117,25 @@ class AudienceResolver
         return collect();
     }
 
+    private function activeOwnership(Campaign $campaign): bool
+    {
+        if ($campaign->organisation_id && $campaign->organisation?->status !== 'active') {
+            return false;
+        }
+
+        return ! $campaign->product_id || ($campaign->product?->status === 'active'
+            && (int) $campaign->product->organisation_id === (int) $campaign->organisation_id
+            && $campaign->product->primary_collection_handle === $campaign->collection);
+    }
+
+    private function eligibleGroup(Campaign $campaign, ?SubscriberGroup $group): bool
+    {
+        return $group && ! $group->isArchived()
+            && (int) $group->organisation_id === (int) $campaign->organisation_id
+            && $group->isPrivateAudience() === ($campaign->audience_scope === 'organisation_private')
+            && ($group->isPrivateAudience() || ! $campaign->product_id || (int) $group->product_id === (int) $campaign->product_id);
+    }
+
     private function resolveGroup(SubscriberGroup $group): Collection
     {
         return Subscriber::active()
@@ -122,7 +144,7 @@ class AudienceResolver
                 ->where('subscriber_group_id', $group->getKey())->whereIn('rating', ['unsubscribed', 'suppressed']))
             ->whereHas('allSubGroups', function ($q) use ($group) {
                 $q->where('subscriber_group_id', $group->id)
-                  ->where('purpose', 'preference')
+                  ->where('purpose', 'preference')->whereNull('subscriber_sub_groups.archived_at')
                   ->whereNull('subscriber_sub_group.unsubscribed_at');
             })
             ->pluck('id');
@@ -140,7 +162,7 @@ class AudienceResolver
                 ->where('subscriber_group_id', $subGroup->subscriber_group_id)->whereIn('rating', ['unsubscribed', 'suppressed']))
             ->whereHas('subGroups', fn ($members) => $members
                 ->where('subscriber_group_id', $subGroup->subscriber_group_id)
-                ->where('purpose', 'preference'))
+                ->where('purpose', 'preference')->whereNull('subscriber_sub_groups.archived_at'))
             ->whereHas('subGroups', function ($q) use ($subGroup) {
                 $q->where('subscriber_sub_groups.id', $subGroup->id);
             })

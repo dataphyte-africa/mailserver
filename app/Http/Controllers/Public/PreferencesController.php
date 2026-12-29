@@ -10,6 +10,7 @@ use App\Models\SubscriberGroup;
 use App\Models\SubscriberSubGroup;
 use App\Services\Newsletter\GroupEngagementService;
 use App\Services\Newsletter\NewsletterPublicUrlService;
+use App\Services\Newsletter\NewsletterConsentHistory;
 use App\Services\Newsletter\OrganisationMailOptOut;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -70,19 +71,26 @@ class PreferencesController extends Controller
     {
         abort_unless($urls->hasValidSignature($request), 403, 'This preferences link has expired or is invalid.');
 
-        $subscriber = Subscriber::query()->where('confirmation_token', $token)->firstOrFail();
+        return DB::transaction(fn () => $this->saveChanges($request, $token, $urls, $engagement), 3);
+    }
+
+    private function saveChanges(Request $request, string $token, NewsletterPublicUrlService $urls, GroupEngagementService $engagement)
+    {
+        $subscriber = Subscriber::query()->where('confirmation_token', $token)->lockForUpdate()->firstOrFail();
         $organisation = $this->organisation($request, $subscriber);
         $optOut = app(OrganisationMailOptOut::class);
         $productContext = $this->productContext($request, $organisation);
         if ($request->filled('private_group')) {
             $group = $this->privateGroup($request, $organisation);
             $members = $group->subGroups()->where('slug', 'members')->where('purpose', 'preference')->firstOrFail();
-            DB::transaction(function () use ($subscriber, $members): void {
+            if ($subscriber->subGroups()->whereKey($members->id)->exists()) {
                 $subscriber->allSubGroups()->updateExistingPivot($members->getKey(), ['unsubscribed_at' => now()]);
-                if (! $subscriber->subGroups()->where('purpose', 'preference')->exists()) {
-                    $subscriber->update(['status' => 'unsubscribed', 'unsubscribed_at' => now()]);
-                }
-            });
+                app(NewsletterConsentHistory::class)->record($subscriber, $organisation->id, 'private_unsubscribe', ['removed' => [$members->id]]);
+            }
+            if (! in_array($subscriber->status, ['erased', 'bounced', 'complained'], true)
+                && ! $subscriber->subGroups()->where('purpose', 'preference')->exists()) {
+                $subscriber->update(['status' => 'unsubscribed', 'unsubscribed_at' => now()]);
+            }
             $engagement->sync($subscriber->fresh(), $group);
 
             return view('newsletter.public.private-unsubscribe', [
@@ -99,6 +107,7 @@ class PreferencesController extends Controller
             'audience_groups' => ['nullable', 'array'],
             'audience_groups.*' => ['integer', 'distinct'],
             'organisation_opt_out' => ['nullable', 'boolean'],
+            'intent' => ['nullable', Rule::in(['profile', 'subscriptions'])],
             'first_name' => ['nullable', 'string', 'max:255'],
             'last_name' => ['nullable', 'string', 'max:255'],
             'country' => ['nullable', Rule::exists('countries', 'code')],
@@ -106,12 +115,30 @@ class PreferencesController extends Controller
             'profession' => ['nullable', 'string', 'max:255'],
             'gender' => ['nullable', Rule::in(['male', 'female', 'other'])],
         ]);
+        $profileOnly = ($validated['intent'] ?? null) === 'profile'
+            || (! $request->hasAny(['intent', 'sub_groups', 'audience_groups', 'organisation_opt_out'])
+                && $request->hasAny(['first_name', 'last_name', 'country', 'reader_organisation', 'profession', 'gender']));
+        if ($profileOnly) {
+            $this->updateProfile($subscriber, $organisation, $validated);
+
+            return view('newsletter.public.preferences-saved', [
+                'subscriber' => $subscriber, 'organisation' => $organisation, 'profileSaved' => true,
+                'preferencesUrl' => $urls->preferencesUrl($subscriber, $organisation->primary_collection_handle, $productContext),
+            ]);
+        }
         $current = $this->activeIds($subscriber, $organisation);
         $published = $this->publishedIds($organisation);
         $selected = $request->has('audience_groups')
             ? $this->selectedIdsForGroups($organisation, $current, $published, $validated['audience_groups'] ?? [])
             : array_map('intval', array_filter($validated['sub_groups'] ?? [], fn ($id) => filled($id)));
         $organisationOptedOut = (bool) ($validated['organisation_opt_out'] ?? false) || $selected === [];
+        if ($organisationOptedOut && ! $request->boolean('organisation_opt_out')) {
+            return view('newsletter.public.confirm-opt-out', [
+                'organisation' => $organisation,
+                'confirmUrl' => $urls->unsubscribeProcessUrl($subscriber, $organisation->primary_collection_handle, $productContext),
+                'preferencesUrl' => $urls->preferencesUrl($subscriber, $organisation->primary_collection_handle, $productContext),
+            ]);
+        }
         if ($organisationOptedOut) {
             $selected = [];
         }
@@ -126,52 +153,45 @@ class PreferencesController extends Controller
         abort_if($selectedGroupIds->unique()->count() !== $selectedGroupIds->count(), 422,
             'Select only one preference within each audience.');
 
-        DB::transaction(function () use ($subscriber, $selected, $current, $organisation, $organisationOptedOut, $optOut, $validated): void {
-            $optOut->set((int) $organisation->getKey(), (int) $subscriber->getKey(), $organisationOptedOut);
-            $remove = array_diff($current, $selected);
-            if ($remove !== []) {
-                $subscriber->allSubGroups()->updateExistingPivot($remove, ['unsubscribed_at' => now()]);
-            }
+        $wasOptedOut = $optOut->has($organisation->id, $subscriber->id);
+        $optOut->set((int) $organisation->getKey(), (int) $subscriber->getKey(), $organisationOptedOut);
+        $remove = array_diff($current, $selected);
+        if ($remove !== []) {
+            $subscriber->allSubGroups()->updateExistingPivot($remove, ['unsubscribed_at' => now()]);
+        }
 
-            $add = array_diff($selected, $current);
-            if ($add !== []) {
-                $existing = $subscriber->allSubGroups()->whereIn('subscriber_sub_groups.id', $add)
-                    ->pluck('subscriber_sub_groups.id')->map(fn ($id) => (int) $id)->all();
-                foreach ($add as $id) {
-                    if (in_array($id, $existing, true)) {
-                        $subscriber->allSubGroups()->updateExistingPivot($id, [
-                            'subscribed_at' => now(), 'unsubscribed_at' => null,
-                        ]);
-                    } else {
-                        $subscriber->allSubGroups()->attach($id, [
-                            'subscribed_at' => now(), 'unsubscribed_at' => null,
-                        ]);
-                    }
+        $add = array_diff($selected, $current);
+        if ($add !== []) {
+            $existing = $subscriber->allSubGroups()->whereIn('subscriber_sub_groups.id', $add)
+                ->pluck('subscriber_sub_groups.id')->map(fn ($id) => (int) $id)->all();
+            foreach ($add as $id) {
+                if (in_array($id, $existing, true)) {
+                    $subscriber->allSubGroups()->updateExistingPivot($id, [
+                        'subscribed_at' => now(), 'unsubscribed_at' => null,
+                    ]);
+                } else {
+                    $subscriber->allSubGroups()->attach($id, [
+                        'subscribed_at' => now(), 'unsubscribed_at' => null,
+                    ]);
                 }
             }
+        }
 
-            $hasAnyMembership = $subscriber->subGroups()->where('purpose', 'preference')->exists();
-            $metadata = $subscriber->metadata ?? [];
-            $profile = $metadata['reader_profiles'][$organisation->getKey()] ?? [];
-            foreach (['country', 'profession', 'gender'] as $field) {
-                if (array_key_exists($field, $validated)) {
-                    $profile[$field] = $validated[$field];
-                }
-            }
-            if (array_key_exists('reader_organisation', $validated)) {
-                $profile['organisation'] = $validated['reader_organisation'];
-            }
-            $metadata['reader_profiles'][$organisation->getKey()] = $profile;
-            $subscriber->update([
-                'status' => in_array($subscriber->status, ['erased', 'bounced', 'complained'], true)
-                    ? $subscriber->status
-                    : ($hasAnyMembership ? 'active' : 'unsubscribed'),
-                'unsubscribed_at' => $hasAnyMembership ? null : now(),
-                'first_name' => $validated['first_name'] ?? $subscriber->first_name,
-                'last_name' => $validated['last_name'] ?? $subscriber->last_name,
-                'metadata' => $metadata,
-            ]);
-        });
+        if ($add || $remove || $wasOptedOut !== $organisationOptedOut) {
+            app(NewsletterConsentHistory::class)->record($subscriber, $organisation->id,
+                $organisationOptedOut ? 'organisation_unsubscribe' : ($wasOptedOut ? 'resubscribe' : 'update_subscriptions'),
+                ['added' => array_values($add), 'removed' => array_values($remove)]);
+        }
+        $hasAnyMembership = $subscriber->subGroups()->where('purpose', 'preference')->exists();
+        $subscriber->update([
+            'status' => in_array($subscriber->status, ['erased', 'bounced', 'complained'], true)
+                ? $subscriber->status
+                : ($hasAnyMembership ? 'active' : 'unsubscribed'),
+            'unsubscribed_at' => $hasAnyMembership ? null : now(),
+        ]);
+        if (($validated['intent'] ?? null) !== 'subscriptions') {
+            $this->updateProfile($subscriber, $organisation, $validated);
+        }
 
         $affectedGroupIds = SubscriberSubGroup::query()->whereIn('id', array_unique(array_merge($current, $selected)))
             ->pluck('subscriber_group_id')->unique()->all();
@@ -189,6 +209,15 @@ class PreferencesController extends Controller
             'organisationOptedOut' => $organisationOptedOut,
             'preferencesUrl' => $urls->preferencesUrl($subscriber, $organisation->primary_collection_handle, $productContext),
         ]);
+    }
+
+    private function updateProfile(Subscriber $subscriber, Organisation $organisation, array $validated): void
+    {
+        $details = array_intersect_key($validated, array_flip(['country', 'profession', 'gender', 'first_name', 'last_name']));
+        if (array_key_exists('reader_organisation', $validated)) {
+            $details['organisation'] = $validated['reader_organisation'];
+        }
+        $subscriber->saveReaderProfile($organisation->id, $details);
     }
 
     private function privateGroup(Request $request, Organisation $organisation): SubscriberGroup
@@ -258,7 +287,7 @@ class PreferencesController extends Controller
         return $subscriber->subGroups()
             ->where('purpose', 'preference')
             ->whereHas('group', fn ($query) => $query
-                ->where('organisation_id', $organisation->getKey())
+                ->where('organisation_id', $organisation->getKey())->where('audience_scope', 'product_public')
                 ->whereHas('product', fn ($product) => $product
                     ->whereColumn('products.organisation_id', 'subscriber_groups.organisation_id')
                     ->whereColumn('products.primary_collection_handle', 'subscriber_groups.collection_handle')))
@@ -286,7 +315,7 @@ class PreferencesController extends Controller
             ->where('purpose', 'preference')
             ->whereNull('archived_at')
             ->whereHas('group', fn ($query) => $query
-                ->where('organisation_id', $organisation->getKey())
+                ->where('organisation_id', $organisation->getKey())->where('audience_scope', 'product_public')
                 ->where('is_public_preference', true)
                 ->whereNull('archived_at')
                 ->whereHas('product', fn ($product) => $product

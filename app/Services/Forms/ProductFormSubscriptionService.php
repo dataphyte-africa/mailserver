@@ -24,6 +24,14 @@ class ProductFormSubscriptionService
 
     public function subscribe(ProductForm $form, array $payload, Request $request): array
     {
+        $result = $this->enrollSignup($form, $payload, $request);
+        $result['email_sent'] = $this->notifySignup($form, $result);
+
+        return $result;
+    }
+
+    public function enrollSignup(ProductForm $form, array $payload, Request $request, ?Subscriber $reader = null): array
+    {
         $this->assertSubscriptionForm($form);
         $selectedIds = $payload['preferences'] ?? [];
         $managedIds = $this->approvedPreferences($form)->flatMap(
@@ -32,7 +40,7 @@ class ProductFormSubscriptionService
 
         $managedIds = array_values(array_unique(array_merge($managedIds, $selectedIds)));
 
-        $result = $this->enrollment->enrollPreferences(
+        return $this->enrollment->enrollPreferences(
             $managedIds,
             $selectedIds,
             [
@@ -47,17 +55,19 @@ class ProductFormSubscriptionService
                 'subscribed_via' => 'hosted_form',
             ]],
             $request,
+            newSubscriber: $reader,
         );
+    }
 
+    public function notifySignup(ProductForm $form, array $result): bool
+    {
         $sendInitial = in_array($result['status'], ['subscribed', 'resubscribed'], true);
         $sendUpdate = $result['status'] === 'subscription_updated'
             && $result['subscriber']->status === 'active'
             && (bool) ($form->settings['send_update_email'] ?? false);
-        $result['email_sent'] = ($sendInitial || $sendUpdate)
+        return ($sendInitial || $sendUpdate)
             ? $this->sendConfirmation($form, $result['subscriber'], $result['status'])
             : false;
-
-        return $result;
     }
 
     public function resendConfirmation(ProductForm $form, Subscriber $subscriber, string $status): void
@@ -86,7 +96,7 @@ class ProductFormSubscriptionService
             ->whereHas('product', fn ($query) => $query
                 ->where('status', 'active')
                 ->where('organisation_id', $form->organisation_id))
-            ->where('is_public_preference', true)
+            ->where('audience_scope', 'product_public')->where('is_public_preference', true)
             ->whereNull('archived_at')
             ->whereHas('subGroups', fn ($query) => $query->where('purpose', 'preference')->whereNull('archived_at'))
             ->with(['product', 'subGroups' => fn ($query) => $query->where('purpose', 'preference')->whereNull('archived_at')->orderBy('name')])
@@ -97,7 +107,7 @@ class ProductFormSubscriptionService
     {
         return SubscriberGroup::query()
             ->whereIn('organisation_id', $organisationIds)
-            ->where('is_public_preference', true)
+            ->where('audience_scope', 'product_public')->where('is_public_preference', true)
             ->whereNull('archived_at')
             ->whereHas('product', fn ($query) => $query
                 ->where('status', 'active')
@@ -143,7 +153,7 @@ class ProductFormSubscriptionService
         if ($form->form_scope === 'product' && $selected === null && ! array_key_exists('preferences_present', $payload) && $form->audience_sub_group_id) {
             $group = SubscriberGroup::query()->find($form->audience_group_id);
             $subGroup = SubscriberSubGroup::query()->find($form->audience_sub_group_id);
-            if ($group && ! $group->isArchived() && $subGroup && ! $subGroup->isArchived()
+            if ($group && ! $group->isPrivateAudience() && ! $group->isArchived() && $subGroup && ! $subGroup->isArchived()
                 && $subGroup->purpose === 'preference'
                 && (int) $group->product_id === (int) $form->product_id
                 && (int) $group->organisation_id === (int) $form->organisation_id
@@ -212,7 +222,7 @@ class ProductFormSubscriptionService
             status: $status,
             mailConfig: [
                 'collection_handle' => $collection,
-                'product_key' => $form->form_scope === 'organisation' ? $organisation : $collection,
+                'product_key' => $form->form_scope === 'organisation' ? $organisation : (int) $product->id,
                 'collection_label' => $organisation->name,
                 'sender' => $sender,
                 'logo_url' => $organisation->logo_path

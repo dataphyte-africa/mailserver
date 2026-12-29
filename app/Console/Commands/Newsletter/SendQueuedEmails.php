@@ -41,14 +41,21 @@ class SendQueuedEmails extends Command
 
         $sent = 0;
         $failed = 0;
+        $skipped = 0;
         $batchCount = 0;
+        $processedCampaignIds = [];
 
-        $query->chunkById(50, function ($sends) use (&$sent, &$failed, &$batchCount) {
+        $query->chunkById(50, function ($sends) use (&$sent, &$failed, &$skipped, &$batchCount, &$processedCampaignIds) {
             foreach ($sends as $send) {
+                $processedCampaignIds[$send->campaign_id] = true;
                 try {
                     $job = new SendNewsletterEmailJob($send->id);
                     $job->handle();
-                    $sent++;
+                    match ($send->fresh()?->status) {
+                        'sent', 'delivered', 'opened', 'clicked' => $sent++,
+                        'failed' => $failed++,
+                        default => $skipped++,
+                    };
                 } catch (\Throwable $e) {
                     $this->warn("Send #{$send->id} failed: " . $e->getMessage());
                     $failed++;
@@ -62,15 +69,17 @@ class SendQueuedEmails extends Command
             }
         });
 
-        $this->info("Done. Sent: {$sent} | Failed: {$failed}");
+        $this->info("Done. Sent: {$sent} | Failed: {$failed} | Skipped or deferred: {$skipped}");
 
         // Reconcile any sending campaign that has no queued sends left.
-        $this->finalizeCampaigns($finalizer);
+        $this->finalizeCampaigns($finalizer, $campaignId, array_keys($processedCampaignIds));
     }
 
-    private function finalizeCampaigns(CampaignFinalizer $finalizer): void
+    private function finalizeCampaigns(CampaignFinalizer $finalizer, ?string $campaignId, array $processedIds): void
     {
-        $sending = Campaign::where('status', 'sending')->get();
+        $sending = Campaign::where(fn ($query) => $query->where('status', 'sending')
+            ->orWhere(fn ($retry) => $retry->whereKey($processedIds)->whereIn('status', ['partial', 'failed'])))
+            ->when($campaignId, fn ($query) => $query->whereKey($campaignId))->get();
 
         foreach ($sending as $campaign) {
             $status = $finalizer->finalize($campaign);

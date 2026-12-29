@@ -87,7 +87,7 @@ class NewsletterCampaignLifecycleTest extends BaseTestCase
         Mail::fake();
 
         $campaign = Campaign::factory()->create([
-            'status' => 'sending',
+            'status' => 'partial',
             'sent_at' => now(),
             'total_recipients' => 1,
         ]);
@@ -220,6 +220,15 @@ class NewsletterCampaignLifecycleTest extends BaseTestCase
         $subscriberB = Subscriber::factory()->create();
         $subscriberC = Subscriber::factory()->create();
 
+        $group = SubscriberGroup::factory()->create();
+        $choice = SubscriberSubGroup::factory()->create(['subscriber_group_id' => $group->id]);
+        foreach ([$subscriberA, $subscriberB] as $reader) {
+            $reader->subGroups()->attach($choice->id, ['subscribed_at' => now()]);
+        }
+        CampaignAudience::create(['campaign_id' => $campaign->id, 'targetable_type' => 'subscriber_group',
+            'targetable_id' => $group->id, 'send_to_all' => true]);
+        $optedOut = CampaignSend::factory()->for($campaign)->failed()->create(['bounce_reason' => '421 Daily limit exceeded']);
+
         $retryableA = CampaignSend::factory()->for($campaign)->for($subscriberA)->failed()->create([
             'bounce_reason' => 'App\\Jobs\\Newsletter\\SendNewsletterEmailJob has been attempted too many times.',
         ]);
@@ -232,8 +241,14 @@ class NewsletterCampaignLifecycleTest extends BaseTestCase
             'bounce_reason' => 'Mailbox unavailable. The server response was: 5.1.1 user unknown',
         ]);
 
+        $queued = CampaignSend::factory()->for($campaign)->create(['status' => 'queued']);
+        $delivered = CampaignSend::factory()->for($campaign)->delivered()->create();
+        (new SendNewsletterEmailJob($delivered->id))->failed(new \RuntimeException('Late queue notification'));
+        $this->assertSame('delivered', $delivered->fresh()->status);
+
         (new ResumeFailedCampaignSendsJob($campaign->id))->handle(app(\App\Services\Newsletter\CampaignSendRetryService::class));
 
+        $this->assertSame('skipped', $optedOut->fresh()->status);
         $this->assertSame('queued', $retryableA->fresh()->status);
         $this->assertNull($retryableA->fresh()->failed_at);
         $this->assertNull($retryableA->fresh()->bounce_reason);
@@ -242,6 +257,7 @@ class NewsletterCampaignLifecycleTest extends BaseTestCase
         $this->assertSame('failed', $nonRetryable->fresh()->status);
         $this->assertSame('sending', $campaign->fresh()->status);
 
+        Queue::assertNotPushed(SendNewsletterEmailJob::class, fn ($job) => in_array($job->campaignSendId, [$queued->id, $delivered->id, $nonRetryable->id]));
         Queue::assertPushed(SendNewsletterEmailJob::class, 2);
         Queue::assertPushedOn('emails', SendNewsletterEmailJob::class);
     }

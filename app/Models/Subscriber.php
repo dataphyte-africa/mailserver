@@ -44,6 +44,24 @@ class Subscriber extends Model
             ->withPivot(['subscribed_at', 'unsubscribed_at', 'private_source']);
     }
 
+    public function saveReaderProfile(int $organisationId, array $details): void
+    {
+        $metadata = $this->metadata ?? [];
+        foreach ($details as $handle => $value) {
+            if (in_array($handle, ['first_name', 'firstname'], true)) {
+                $this->first_name = $value;
+            } elseif (in_array($handle, ['last_name', 'lastname'], true)) {
+                $this->last_name = $value;
+            } else {
+                $metadata['reader_profiles'][$organisationId][$handle] = $value;
+            }
+        }
+        if ($details !== []) {
+            $this->metadata = $metadata;
+            $this->save();
+        }
+    }
+
     public function campaignSends(): HasMany
     {
         return $this->hasMany(CampaignSend::class);
