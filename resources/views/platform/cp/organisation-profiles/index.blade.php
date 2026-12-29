@@ -41,6 +41,9 @@
                 <div class="organisation-profile-section-title"><h3>Company details</h3><p>Shown on public preference pages and in newsletter footers.</p></div>
                 <div class="organisation-profile-grid">
                     <label>Company name<input name="name" required maxlength="255" value="{{ $formValue('name', $organisation->name) }}"></label>
+                    @if(app(\App\Services\Platform\CpOperatorScope::class)->canManageNewsletterSetup(request()->user(), $organisation))
+                        <label>Default campaign From email (optional)<input name="default_from_email" type="email" maxlength="255" value="{{ $formValue('default_from_email', $organisation->default_from_email) }}"></label>
+                    @endif
                     <label>Website URL<input name="website_url" type="url" placeholder="https://example.org" value="{{ $formValue('website_url', $organisation->website_url) }}"></label>
                 </div>
                 <div class="organisation-profile-addresses" data-address-editor>

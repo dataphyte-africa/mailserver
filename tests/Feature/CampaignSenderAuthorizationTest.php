@@ -42,7 +42,7 @@ class CampaignSenderAuthorizationTest extends TestCase
             'name' => 'Spring', 'subject' => 'Spring', 'action' => 'draft', 'send_to_all' => 1];
         $store = cp_route('newsletter.campaigns.store');
         $this->get(cp_route('newsletter.campaigns.create'))->assertOk()->assertSee($alias);
-        $this->postJson($store, ['from_email' => 'other@example.test'] + $payload)->assertJsonValidationErrors('from_email');
+        $this->postJson($store, ['action' => 'send', 'send_confirmation' => true, 'from_email' => 'other@example.test'] + $payload)->assertJsonValidationErrors('from_email');
         $this->post($store, ['from_email' => $alias] + $payload)->assertSessionHasNoErrors()->assertRedirect();
         $campaign = Campaign::sole();
         $this->post(cp_route('newsletter.campaigns.test-send', $campaign), ['email' => 'reader@example.test'])
@@ -50,12 +50,12 @@ class CampaignSenderAuthorizationTest extends TestCase
         Mail::assertSent(NewsletterMailable::class, 1);
 
         $update = cp_route('newsletter.campaigns.update', $campaign);
-        $this->putJson($update, ['from_email' => 'other@example.test'] + $payload)->assertJsonValidationErrors('from_email');
+        $this->putJson($update, ['action' => 'send', 'send_confirmation' => true, 'from_email' => 'other@example.test'] + $payload)->assertJsonValidationErrors('from_email');
         $this->assertSame($alias, $campaign->fresh()->from_email);
         $this->get(cp_route('newsletter.campaigns.edit', $campaign))->assertOk()->assertSee($alias);
         $this->assertSame($alias, Mail::sent(NewsletterMailable::class)->sole()->envelope()->from->address);
         config(["newsletter.organisation_from_addresses.{$org->id}" => []]);
-        $this->putJson($update, $payload)->assertJsonValidationErrors('from_email');
+        $this->put($update, $payload)->assertSessionHasNoErrors();
         $this->postJson(cp_route('newsletter.campaigns.test-send', $campaign), ['email' => 'reader@example.test'])
             ->assertJsonValidationErrors('from_email');
         $this->artisan('newsletter:test-send', ['--campaign' => $campaign->id, '--to' => 'reader@example.test'])->assertFailed();
@@ -125,6 +125,36 @@ class CampaignSenderAuthorizationTest extends TestCase
         $campaign->organisation()->associate($org);
         $this->assertTrue($policy->allows($campaign));
         $campaign->organisation()->dissociate();
+        $this->assertFalse($policy->allows($campaign));
+    }
+
+    public function test_verified_source_domain_and_profile_default_follow_the_campaign_owner(): void
+    {
+        $org = $this->insight();
+        $org->update(['source_domain' => 'dataphyte.com', 'default_mail_domain' => 'dataphyte.com',
+            'newsletter_domain_status' => 'verified', 'newsletter_domain_verified_at' => now(),
+            'default_from_email' => 'newsroom@dataphyte.com']);
+        $profile = cp_route('organisation-profiles.update', $org);
+        $this->putJson($profile, ['name' => $org->name, 'default_from_email' => 'editor@dataphyte.org'])
+            ->assertJsonValidationErrors('default_from_email');
+        $this->put($profile, ['name' => $org->name, 'default_from_email' => null])->assertSessionHasNoErrors();
+        $this->assertNull($org->fresh()->default_from_email);
+        $this->put($profile, ['name' => $org->name, 'default_from_email' => 'newsroom@dataphyte.com'])
+            ->assertSessionHasNoErrors();
+        $campaign = Campaign::factory()->insight()->create(['organisation_id' => $org->id, 'from_email' => null]);
+        $policy = app(CampaignSenderAuthorization::class);
+        $this->assertSame('newsroom@dataphyte.com', $campaign->sender()['from_email']);
+        $this->assertTrue($policy->allows($campaign));
+        $campaign->from_email = 'editor@DATAPHYTE.COM';
+        $this->assertTrue($policy->allows($campaign));
+        foreach (['editor@dataphyte.org', 'editor@otherdataphyte.com', 'editor@sub.dataphyte.com'] as $outside) {
+            $campaign->from_email = $outside;
+            $this->assertFalse($policy->allows($campaign));
+        }
+        $campaign->from_email = 'editor@dataphyte.com';
+        $org->update(['newsletter_domain_status' => 'pending_verification']);
+        $this->assertFalse($policy->allows($campaign->setRelation('organisation', $org)));
+        $org->update(['newsletter_domain_status' => 'verified', 'default_mail_domain' => null]);
         $this->assertFalse($policy->allows($campaign));
     }
 

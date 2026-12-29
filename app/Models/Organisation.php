@@ -25,6 +25,7 @@ class Organisation extends Model
         'newsletter_dns_expected_value',
         'default_mail_domain',
         'default_from_name',
+        'default_from_email',
         'default_reply_to',
         'compliance_profile',
         'support_contact',

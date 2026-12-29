@@ -59,6 +59,13 @@ class OrganisationDomainController
 
         $result = $this->domains->verify($organisation);
 
+        // Routing can be managed by scoped users. Only a super admin can bind a new From domain.
+        if ($result['matched'] && app(\App\Services\Platform\CpOperatorScope::class)->isSuper($request->user())) {
+            Organisation::whereKey($organisation->id)->where('source_domain', $organisation->source_domain)
+                ->where('newsletter_domain', $organisation->newsletter_domain)->where('newsletter_domain_status', 'verified')
+                ->update(['default_mail_domain' => $organisation->source_domain]);
+        }
+
         return redirect()
             ->back()
             ->with($result['matched'] ? 'success' : 'warning', $result['message']);

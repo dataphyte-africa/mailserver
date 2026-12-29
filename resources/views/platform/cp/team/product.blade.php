@@ -26,6 +26,7 @@
 <form method="POST" action="{{ route('team.campaign.delivery', [$product, $campaign->id]) }}">@csrf
 <p><a href="{{ route('team.entry', [$product, $campaign->entry_id]) }}">Review issue</a></p>
 <input type="hidden" name="group" value="{{ $groupId }}">
+<label>From email (optional)<input type="email" name="from_email" maxlength="255" value="{{ $campaign->from_email }}" placeholder="{{ $campaign->sender()['from_email'] }}"></label>
 <label><input type="checkbox" name="confirm" value="1" required> Deliver to eligible subscribers in {{ $deliveryGroups[$groupId] }}</label>
 <button name="action" value="send">Send now</button>
 <label>Scheduled time ({{ config('app.timezone') }}) <input type="datetime-local" name="scheduled_at"></label>

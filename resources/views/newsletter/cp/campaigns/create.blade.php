@@ -73,7 +73,7 @@
             <div class="card p-6">
                 <h2 class="text-lg font-semibold mb-1">Sender (optional overrides)</h2>
                 <p class="text-sm text-grey-60 mb-4">
-                    Leave blank to use the collection defaults
+                    Leave blank to use the default sender
                     <template x-if="defaultFromEmail">
                         <span x-text="'(' + defaultFromEmail + ')'"></span>
                     </template>
@@ -94,7 +94,7 @@
                                 <option :value="address"></option>
                             </template>
                         </datalist>
-                        <p class="text-xs text-grey-60 mt-1">Use an address approved for the selected organisation.</p>
+                        <p class="text-xs text-grey-60 mt-1">Use the organisation’s verified sending domain or an approved mailbox.</p>
                     </div>
                     <div>
                         <label class="block text-sm font-medium text-grey-80 mb-1">Reply-To</label>
@@ -242,6 +242,7 @@ const OLD_ENTRY_ID = @js((string) old('entry_id', ''));
 
 function campaignForm() {
     return {
+        profileFromAddresses: @js($profileFromAddresses),
         approvedFromAddresses: @js($approvedFromAddresses),
         productId: @js((string) old('product_id', '')),
         audienceScope: @js(old('audience_scope', 'product_public')),
@@ -258,7 +259,7 @@ function campaignForm() {
         action: '{{ old('action', 'draft') }}',
 
         get defaultFromEmail() {
-            return COLLECTION_META[this.collection]?.from_email || '';
+            return this.profileFromAddresses[this.productId] || COLLECTION_META[this.collection]?.from_email || '';
         },
 
         refreshEntries(selectedId = this.entryId) {

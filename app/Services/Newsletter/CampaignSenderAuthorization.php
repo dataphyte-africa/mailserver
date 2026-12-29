@@ -10,7 +10,7 @@ use Illuminate\Validation\ValidationException;
 
 class CampaignSenderAuthorization
 {
-    public const MESSAGE = 'The campaign From address is not approved for its organisation. Choose an approved address before sending.';
+    public const MESSAGE = 'Use a From address on the organisation’s verified sending domain or an approved mailbox.';
 
     public function allows(Campaign $campaign): bool
     {
@@ -21,7 +21,25 @@ class CampaignSenderAuthorization
 
         $address = filled($campaign->from_email) ? $campaign->from_email : $campaign->sender()['from_email'];
 
-        return in_array($address, $this->approvedAddresses($organisation), true);
+        return $this->allowsAddress($organisation, $address);
+    }
+
+    public function allowsAddress(Organisation $organisation, ?string $address): bool
+    {
+        if (! $address || ! filter_var($address, FILTER_VALIDATE_EMAIL)) {
+            return false;
+        }
+
+        if (in_array($address, $this->approvedAddresses($organisation), true)) {
+            return true;
+        }
+
+        $domain = strtolower(substr(strrchr($address, '@'), 1));
+
+        return $organisation->newsletter_domain_status === 'verified'
+            && $organisation->newsletter_domain_verified_at !== null
+            && $domain === strtolower((string) $organisation->source_domain)
+            && $domain === strtolower((string) $organisation->default_mail_domain);
     }
 
     public function approvedAddresses(Organisation $organisation): array

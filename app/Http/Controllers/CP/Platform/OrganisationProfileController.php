@@ -4,6 +4,7 @@ namespace App\Http\Controllers\CP\Platform;
 
 use App\Models\Organisation;
 use App\Models\SubscriberGroup;
+use App\Services\Newsletter\CampaignSenderAuthorization;
 use App\Services\Platform\CpOperatorScope;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\RedirectResponse;
@@ -45,6 +46,7 @@ class OrganisationProfileController
 
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:255'],
+            'default_from_email' => ['sometimes', 'nullable', 'email', 'max:255'],
             'addresses' => ['nullable', 'array', 'max:10'],
             'addresses.*.label' => ['nullable', 'string', 'max:100'],
             'addresses.*.address' => ['nullable', 'string', 'max:1000'],
@@ -63,6 +65,13 @@ class OrganisationProfileController
             'public_group_ids' => ['nullable', 'array'],
             'public_group_ids.*' => ['integer', 'distinct'],
         ]);
+
+        if (array_key_exists('default_from_email', $validated)) {
+            abort_unless($this->scope->canManageNewsletterSetup($request->user(), $organisation), 403);
+            if ($validated['default_from_email'] && ! app(CampaignSenderAuthorization::class)->allowsAddress($organisation, $validated['default_from_email'])) {
+                throw ValidationException::withMessages(['default_from_email' => CampaignSenderAuthorization::MESSAGE]);
+            }
+        }
 
         $eligible = SubscriberGroup::query()
             ->where('organisation_id', $organisation->getKey())
@@ -96,7 +105,7 @@ class OrganisationProfileController
         }
 
         $attributes = collect($validated)->only([
-            'name', 'website_url', 'brand_primary_color',
+            'name', 'website_url', 'default_from_email', 'brand_primary_color',
             'brand_secondary_color', 'unsubscribe_message',
         ])->all();
         $attributes['addresses'] = $addresses;

@@ -85,6 +85,7 @@ class CampaignController extends Controller
 
         return view('newsletter.cp.campaigns.create', [
             'products' => $scopedProducts,
+            'profileFromAddresses' => $scopedProducts->mapWithKeys(fn ($product) => [$product->id => $product->organisation->default_from_email]),
             'approvedFromAddresses' => $scopedProducts->mapWithKeys(fn ($product) => [
                 $product->id => app(CampaignSenderAuthorization::class)->approvedAddresses($product->organisation),
             ]),
@@ -137,7 +138,9 @@ class CampaignController extends Controller
             ]);
         }
 
-        app(CampaignSenderAuthorization::class)->validateForProduct($product, $data['from_email'] ?? null);
+        if ($data['action'] !== 'draft') {
+            app(CampaignSenderAuthorization::class)->validateForProduct($product, $data['from_email'] ?? null);
+        }
         $this->validateEntryForProduct($data['entry_id'] ?? null, $product);
         if (($data['audience_scope'] ?? 'product_public') === 'organisation_private'
             && in_array($data['action'], ['schedule', 'send'], true)
@@ -419,7 +422,9 @@ class CampaignController extends Controller
         if (! array_key_exists('from_email', $data)) {
             $data['from_email'] = $campaign->from_email;
         }
-        app(CampaignSenderAuthorization::class)->validateForProduct($product, $data['from_email'] ?? null);
+        if ($data['action'] !== 'draft') {
+            app(CampaignSenderAuthorization::class)->validateForProduct($product, $data['from_email'] ?? null);
+        }
         $this->validateEntryForProduct($data['entry_id'] ?? null, $product);
         if ($campaign->audience_scope === 'organisation_private'
             && in_array($data['action'], ['schedule', 'send'], true)

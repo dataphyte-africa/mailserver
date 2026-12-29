@@ -100,6 +100,7 @@
                     <div class="form-platform-grid">
                         <div class="form-platform-card form-platform-nested-card">
                             <h3>Derived public URLs</h3>
+                            <p class="form-platform-meta">When a super admin verifies this record, campaigns can use From addresses on the organisation’s exact source domain.</p>
                             <p class="form-platform-meta">Newsletter domain: <strong>{{ $organisation->newsletter_domain ?: 'not configured' }}</strong></p>
                             <p class="form-platform-meta">Forms: {{ $organisation->newsletter_domain ? 'https://'.$organisation->newsletter_domain.'/forms/{form-slug}' : 'configure source domain first' }}</p>
                             <p class="form-platform-meta">Preference centre: {{ $organisation->newsletter_domain ? 'https://'.$organisation->newsletter_domain.'/preferences' : 'configure source domain first' }}</p>

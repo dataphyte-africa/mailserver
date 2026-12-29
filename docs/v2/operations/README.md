@@ -13,7 +13,9 @@ This guide describes what the repository requires. It does not assert that a par
 
 ## Campaign From addresses
 
-The four configured newsletter organisations can use their collection's configured From address when both the organisation slug and primary collection match the configured identity. Additional addresses require an explicit entry keyed by the organisation's database ID in that environment. For example, `NEWSLETTER_ORGANISATION_FROM_ADDRESSES='{"42":["news@example.org","briefs@example.org"]}'` approves those two exact mailboxes for organisation 42. An organisation using the platform fallback must have that address explicitly approved. A verified website domain or reply-to address grants no From identities.
+A campaign can use an address whose domain exactly matches its organisation’s verified source domain and sending-domain assignment. A super admin binds the source domain for sending by verifying it on the organisation’s Domains screen. The existing verified Insight and Foundation assignments are carried forward by the migration. A pending verification disables domain-based sending. Provider verification is separate.
+
+A super admin or the organisation’s Manager can set an optional default campaign From email on the Organisation Profile. A campaign override takes precedence, followed by the profile default and then the collection fallback. Configured organisation-specific mailbox exceptions and the four original collection defaults continue to work. Drafts can be saved before a sender is chosen. Test, schedule, dispatch and delivery recheck the sender.
 
 Before rollout, reconcile the effective From address of pending campaigns against their organisation's approved mailboxes and confirm provider approval for each. Confirm ownership of legacy campaigns that have no organisation. Rebuild the Laravel config cache and restart long-lived web, scheduler and queue processes together before resuming delivery. The application checks the effective From address again in the email worker.
 

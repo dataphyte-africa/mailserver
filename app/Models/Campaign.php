@@ -90,7 +90,7 @@ class Campaign extends Model
 
         // Per-campaign overrides stored on the model take precedence
         return [
-            'from_email' => $this->from_email ?: $sender['from_email'],
+            'from_email' => $this->from_email ?: ($this->organisation?->default_from_email ?: $sender['from_email']),
             'from_name'  => $this->from_name  ?: $sender['from_name'],
             'reply_to'   => $this->reply_to   ?: $sender['reply_to'],
         ];

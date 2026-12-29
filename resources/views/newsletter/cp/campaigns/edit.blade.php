@@ -94,7 +94,7 @@
                                 <option value="{{ $address }}"></option>
                             @endforeach
                         </datalist>
-                        <p class="text-xs text-grey-60 mt-1">Use an address approved for this organisation.</p>
+                        <p class="text-xs text-grey-60 mt-1">Use the organisation’s verified sending domain or an approved mailbox.</p>
                     </div>
                     <div>
                         <label class="block text-sm font-medium text-grey-80 mb-1">Reply-To</label>
