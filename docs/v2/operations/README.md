@@ -31,7 +31,7 @@ A due campaign with an unapproved sender moves to failed. Its From address and s
 
 ## Local and automated verification
 
-- Targeted tests: `php artisan test tests/Feature/ProductFormPlatformTest.php tests/Feature/SubscriptionFormControllerTest.php tests/Feature/NewsletterEngagementRatingsTest.php tests/Feature/AudienceGrowthTest.php tests/Feature/AnalyticsCampaignPaginationTest.php`.
+- Feature tests may use Laravel's `RefreshDatabase` trait, which can invoke `migrate:fresh` internally. Do not run a direct `php artisan test` command against the application or production database. The V2 focused tests were run against isolated disposable databases with forward migrations or transaction-only test wrappers and fake mail; repeat that isolation before any full-suite run.
 - `php artisan schedule:list` shows registered schedules; it does not prove the host runs them. `php artisan queue:failed` shows recorded failures for the configured queue backend; inspect the actual worker manager for liveness.
 - Local `.env` may use `sync` even when production uses real workers. Do not infer production behavior from local `npm run dev` or a locally passing feature test.
 
