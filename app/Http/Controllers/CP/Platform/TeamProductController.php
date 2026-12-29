@@ -13,6 +13,7 @@ use Illuminate\Support\Str;
 use Statamic\Eloquent\Entries\Entry;
 use Statamic\Facades\Collection;
 use Statamic\Facades\Entry as Entries;
+use Symfony\Component\Yaml\Yaml;
 
 class TeamProductController
 {
@@ -72,6 +73,7 @@ class TeamProductController
             if ($item->blueprint()->hasField('subject')) {
                 $item->set('subject', $data['title']);
             }
+            $this->applyProductLayout($item);
             abort_if($item->revisionsEnabled(), 409);
             if ($collection->dated()) {
                 $item->date(now());
@@ -97,6 +99,7 @@ class TeamProductController
                 || $item->collection()->structure() || EntryModel::where('origin_id', $entry)->lockForUpdate()->first(), 409);
             if ($publish) {
                 $request->validate(['confirm' => 'required|accepted']);
+                $this->applyProductLayout($item);
                 $values = $item->data()->all();
                 $values['slug'] = $item->slug();
                 if ($item->collection()->dated()) {
@@ -115,6 +118,40 @@ class TeamProductController
         });
 
         return redirect()->route('team.entry', [$product, $entry]);
+    }
+
+    // Standalone drafts bypass the native CP form that supplies hidden layout defaults.
+    private function applyProductLayout(Entry $item): void
+    {
+        $collection = $item->collectionHandle();
+        $blueprint = $item->blueprint();
+        $handle = $blueprint->handle();
+        if (! array_key_exists($collection, config('newsletter.collections', []))
+            || ! preg_match('/^[a-z0-9_]+$/D', $handle)) {
+            return;
+        }
+        $path = resource_path("blueprints/collections/$collection/$handle.yaml");
+        if (! is_file($path)) {
+            return;
+        }
+
+        $stored = $item->get('template');
+        if ($collection === 'foundation_newsletters' && $handle === 'foundation_newsletters') {
+            $choice = $item->get('email_template') ?? ($stored === 'emails.foundation.activities'
+                ? 'emails/foundation/activities' : 'emails/foundation/weekly');
+            abort_unless(in_array($choice, ['emails/foundation/weekly', 'emails/foundation/activities'], true)
+                && array_key_exists($choice, $blueprint->field('email_template')?->get('options') ?? []), 409);
+            $item->set('email_template', $choice);
+            $layout = str_replace('/', '.', $choice);
+        } else {
+            $fields = collect(Yaml::parseFile($path)['tabs'])->pluck('sections')->flatten(1)->pluck('fields')->flatten(1);
+            $layout = $fields->firstWhere('handle', 'template')['field']['default'] ?? null;
+            abort_unless(is_string($layout) && $blueprint->field('template')?->get('default') === $layout, 409);
+        }
+        // Older Behind the Bytes drafts stored the weekly layout. The mail resolver already normalizes these.
+        $legacyActivities = $collection === 'foundation_newsletters' && $handle === 'activities' && $stored === 'emails.foundation.weekly';
+        abort_unless(view()->exists($layout) && ($legacyActivities || in_array($stored, [null, $layout], true)), 409);
+        $item->set('template', $layout);
     }
 
     // Newsletter blueprints store Bard content as HTML and the mail renderer consumes HTML.

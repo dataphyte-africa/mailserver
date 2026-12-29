@@ -23,11 +23,14 @@ use App\Services\Newsletter\NewsletterProductSetup;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Foundation\Testing\TestCase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Statamic\Facades\Blueprint;
 use Statamic\Facades\User;
+use Symfony\Component\Yaml\Yaml;
 use Statamic\Http\Middleware\CP\CountUsers;
 use Tests\CreatesApplication;
 
@@ -98,6 +101,72 @@ class NewsletterOrganisationJourneyTest extends TestCase
         }
     }
 
+    public static function configuredIssues(): iterable
+    {
+        foreach (glob(__DIR__.'/../../resources/blueprints/collections/*/*.yaml') as $file) {
+            $collection = basename(dirname($file));
+            $blueprint = basename($file, '.yaml');
+            yield "$collection/$blueprint" => [$collection, $blueprint];
+        }
+    }
+
+    #[DataProvider('configuredIssues')]
+    public function test_configured_product_editor_can_deliver_its_branded_issue(string $collection, string $handle): void
+    {
+        $this->withoutVite();
+        $this->withoutMiddleware(CountUsers::class);
+        Mail::fake();
+        Queue::fake();
+        Http::fake();
+        config(['platform.organisation_team_enabled' => true, 'newsletter.send_rate' => 60000]);
+        $org = Organisation::create(['slug' => 'publisher', 'name' => 'Publisher', 'primary_collection_handle' => $collection]);
+        $product = app(NewsletterProductSetup::class)->create($org, 'Test publication', 'News');
+        $definition = Yaml::parseFile(resource_path("blueprints/collections/$collection/$handle.yaml"));
+        $blueprint = Blueprint::make($handle)->setNamespace("collections.$collection")->setContents($definition);
+        $blueprint->save();
+        $product->update(['blueprint_handle' => $handle, 'default_template_family' => $handle]);
+        $expected = $blueprint->field('template')?->get('default') ?? 'emails.foundation.weekly';
+        $group = $product->subscriberGroups()->sole();
+        $reader = Subscriber::create(['email' => 'reader@example.test']);
+        $reader->subGroups()->attach($group->subGroups()->sole()->id);
+
+        $manager = User::make()->id((string) Str::uuid())->email(Str::uuid().'@example.test')->assignRole('scoped_operator');
+        $editor = User::make()->id((string) Str::uuid())->email(Str::uuid().'@example.test');
+        $manager->save();
+        $editor->save();
+        try {
+            $this->actingAs(User::findByEmail('admin@mailserver.test'))->put(cp_route('operator-scopes.update', $manager->id()), [
+                'organisation_ids' => [$org->id], 'admin_organisation_ids' => [$org->id],
+            ])->assertSessionHasNoErrors()->assertRedirect();
+            $token = $this->actingAs($manager)->post(cp_route('org-team.invite', $org->id), [
+                'role' => 'editor', 'product_id' => $product->id, 'email' => $editor->email(),
+            ])->assertOk()->viewData('token');
+            $this->actingAs($editor)->post(route('team.accept'), ['invitation_code' => $token])->assertRedirect();
+            $entry = $this->writeIssue($product);
+            $this->assertSame($expected, $entry->fresh()->data['template'] ?? null);
+            $this->assertEmpty($entry->fresh()->data['reply_to'] ?? null);
+            $this->post(route('team.campaign.draft', $product), ['entry' => $entry->id, 'group' => $group->id,
+                'name' => 'Test campaign', 'subject' => 'Spring reporting'])->assertSessionHasNoErrors()->assertRedirect();
+            $campaign = $product->campaigns()->sole();
+            $this->post(route('team.campaign.delivery', [$product, $campaign->id]), ['group' => $group->id,
+                'action' => 'schedule', 'scheduled_at' => now()->addHour()->format('Y-m-d\TH:i'),
+                'confirm' => 1])->assertSessionHasNoErrors()->assertRedirect();
+            $this->artisan('campaigns:dispatch-scheduled')->assertSuccessful();
+            Queue::assertNotPushed(DispatchCampaignJob::class);
+            $this->travel(61)->minutes();
+            $this->artisan('campaigns:dispatch-scheduled')->assertSuccessful();
+            Queue::assertPushed(DispatchCampaignJob::class, fn ($job) => $job->campaignId === $campaign->id);
+            (new DispatchCampaignJob($campaign->id))->handle(app(AudienceResolver::class));
+            (new SendNewsletterEmailJob($campaign->sends()->sole()->id))->handle();
+            $mail = Mail::sent(NewsletterMailable::class)->sole();
+            $this->assertSame($expected, $mail->content()->view);
+            $this->assertStringContainsString('Spring reporting.', $mail->render());
+        } finally {
+            $editor->delete();
+            $manager->delete();
+        }
+    }
+
     private function publishSignupForm(Organisation $org, int $groupId, string $website): ProductForm
     {
         $this->post(cp_route('subscription-forms.store'), [
@@ -162,6 +231,7 @@ class NewsletterOrganisationJourneyTest extends TestCase
     {
         $this->post(route('team.entry.create', $product), [
             'title' => 'Spring issue', 'body' => 'Spring reporting.',
+            'template' => 'emails.layout', 'reply_to' => 'other@example.test',
         ])->assertSessionHasNoErrors()->assertRedirect();
         $entry = EntryModel::where('collection', $product->primary_collection_handle)->where('blueprint', $product->blueprint_handle)->sole();
         $this->assertFalse($entry->published);
