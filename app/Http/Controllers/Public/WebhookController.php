@@ -18,7 +18,7 @@ use Illuminate\Support\Facades\Log;
  * Security: optional shared-secret header check via
  *   ELASTIC_EMAIL_WEBHOOK_SECRET env key.
  *
- * The controller intentionally does minimal work — it logs the raw payload
+ * The controller intentionally does minimal work — it stores the parsed payload without the shared secret
  * and immediately queues ProcessWebhookJob, keeping response time < 200ms
  * so Elastic Email doesn't retry the request.
  */
@@ -34,17 +34,8 @@ class WebhookController extends Controller
             return response('Unauthorized', 401);
         }
 
-        // Diagnostic: log every inbound request (raw) so we can confirm format and field names.
-        // This fires even for empty/GET pings so we can tell them apart from real events.
-        Log::info('WebhookController: inbound', [
-            'method'       => $request->method(),
-            'content_type' => $request->header('Content-Type'),
-            'ip'           => $request->ip(),
-            'query'        => $request->query(),
-            'raw_body'     => substr($request->getContent(), 0, 500),
-        ]);
-
         $payload = $this->parsePayload($request);
+        unset($payload['secret']);
 
         if (empty($payload)) {
             return $request->isMethod('get')
