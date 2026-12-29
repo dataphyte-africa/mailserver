@@ -9,10 +9,11 @@ class OrganisationEngagementSetting extends Model
 {
     protected $fillable = [
         'organisation_id', 'interval_days', 'last_recalculated_at',
-        'last_requested_at', 'last_status', 'last_error',
+        'last_requested_at', 'last_status', 'last_error', 'checkpoint',
     ];
 
     protected $casts = [
+        'checkpoint' => 'array',
         'last_recalculated_at' => 'datetime',
         'last_requested_at' => 'datetime',
     ];

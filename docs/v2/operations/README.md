@@ -4,11 +4,11 @@ This guide describes what the repository requires. It does not assert that a par
 
 ## Queue and scheduler
 
-- `RecomputeOrganisationEngagementJob` implements `ShouldQueue` and has a per-organisation unique key. The manual CP action dispatches one job for the selected organisation. The daily command queues each due organisation separately; `GroupEngagementService` processes groups and chunks subscribers by 250.
+- Manual and daily engagement requests share one checkpoint per organisation. Each default-queue job processes up to 20 members of one group and checks a 15-second budget after each member. It commits the ratings and cursor together. The final job records completion. A repeated delivery with an old page token has no effect.
 - The engagement job and TOR signer CSV imports use the configured **default queue**. Campaign dispatch/stats jobs use `campaigns`, individual sends use `emails`, and provider webhooks use `webhooks`. Workers must consume every queue used in the target environment; workers restricted to `campaigns,emails,webhooks` do not consume default-queue engagement or TOR import jobs.
 - `.env.example` uses `QUEUE_CONNECTION=sync`, which executes jobs in the requesting process. An asynchronous production setup needs a working `database` or `redis` queue connection and worker(s) listening to the relevant queues. The repository has a `jobs` table migration and Redis connection definition; that does not prove the selected driver, migrated table, or worker processes on production.
 - `routes/console.php` registers five-minute scheduled campaign dispatch/finalisation, hourly recent stats sync, daily deep stats sync at 02:00, and due-engagement dispatch at 03:30. The host must run Laravel's scheduler. Verify the host timezone and actual scheduler/worker state rather than assuming a code schedule runs itself.
-- Engagement recalculation currently runs all groups for one organisation inside one job. It is **not** fanned out into one job per group; large organisations need measured queue timeout/retry and runtime checks.
+- Apply the nullable engagement checkpoint migration and reload all default workers before allowing new recalculations. Each page has three attempts and a 60-second job timeout. Verify that queue visibility or `retry_after` exceeds 60 seconds. Check page duration and reconcile one affected organisation’s ratings and completion timestamp before requesting the others. A manual request or the daily dispatcher can reissue a checkpoint after an hour without progress. For rollback, finish active runs and drain their page jobs before reverting workers.
 
 ## Deployment checks
 

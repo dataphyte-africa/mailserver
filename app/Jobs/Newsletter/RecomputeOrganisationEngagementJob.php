@@ -2,42 +2,46 @@
 
 namespace App\Jobs\Newsletter;
 
-use App\Models\OrganisationEngagementSetting;
 use App\Services\Newsletter\GroupEngagementService;
+use App\Services\Newsletter\OrganisationEngagementRecalculation;
 use Illuminate\Bus\Queueable;
-use Illuminate\Contracts\Queue\ShouldBeUnique;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
 use Throwable;
 
-class RecomputeOrganisationEngagementJob implements ShouldQueue, ShouldBeUnique
+class RecomputeOrganisationEngagementJob implements ShouldQueue
 {
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
 
-    public int $uniqueFor = 3600;
+    public int $tries = 3;
+    public int $backoff = 15;
+    public int $timeout = 60;
 
-    public function __construct(public readonly int $organisationId) {}
+    // Old queued payloads only contain organisationId.
+    public ?string $pageToken = null;
 
-    public function uniqueId(): string
+    public function __construct(public readonly int $organisationId, ?string $pageToken = null)
     {
-        return (string) $this->organisationId;
+        $this->pageToken = $pageToken;
     }
 
-    public function handle(GroupEngagementService $engagement): void
+    public function handle(OrganisationEngagementRecalculation $runs, GroupEngagementService $engagement): void
     {
-        $setting = OrganisationEngagementSetting::query()->firstOrCreate(
-            ['organisation_id' => $this->organisationId], ['interval_days' => 30],
-        );
-        $setting->update(['last_status' => 'running', 'last_error' => null]);
-        $engagement->recalculateOrganisation($this->organisationId);
-        $setting->refresh()->update(['last_status' => 'complete']);
+        if ($this->pageToken === null) {
+            $runs->request($this->organisationId, legacyJob: true);
+
+            return;
+        }
+
+        $runs->advance($this->organisationId, $this->pageToken, $engagement);
     }
 
     public function failed(Throwable $exception): void
     {
-        OrganisationEngagementSetting::query()->where('organisation_id', $this->organisationId)
-            ->update(['last_status' => 'failed', 'last_error' => mb_substr($exception->getMessage(), 0, 2000)]);
+        if ($this->pageToken !== null) {
+            app(OrganisationEngagementRecalculation::class)->fail($this->organisationId, $this->pageToken, $exception);
+        }
     }
 }

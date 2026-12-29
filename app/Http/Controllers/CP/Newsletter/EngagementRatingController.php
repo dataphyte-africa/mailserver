@@ -3,10 +3,10 @@
 namespace App\Http\Controllers\CP\Newsletter;
 
 use App\Http\Controllers\Controller;
-use App\Jobs\Newsletter\RecomputeOrganisationEngagementJob;
 use App\Models\Organisation;
 use App\Models\OrganisationEngagementSetting;
 use App\Models\SubscriberGroupEngagement;
+use App\Services\Newsletter\OrganisationEngagementRecalculation;
 use App\Services\Newsletter\ScopedSubscriberGroupProductSelector;
 use Illuminate\Http\Request;
 
@@ -50,19 +50,12 @@ class EngagementRatingController extends Controller
         return back()->with('success', 'Recalculation interval updated.');
     }
 
-    public function recalculate(Request $request, Organisation $organisation, ScopedSubscriberGroupProductSelector $selector)
+    public function recalculate(Request $request, Organisation $organisation, ScopedSubscriberGroupProductSelector $selector, OrganisationEngagementRecalculation $runs)
     {
         $this->authorise($request, $organisation, $selector);
-        $setting = OrganisationEngagementSetting::query()->firstOrCreate(
-            ['organisation_id' => $organisation->getKey()], ['interval_days' => 30],
-        );
-        if (in_array($setting->last_status, ['queued', 'running'], true)
-            && $setting->last_requested_at?->greaterThan(now()->subHour())) {
+        if (! $runs->request((int) $organisation->getKey())) {
             return back()->with('success', 'A recalculation is already in progress.');
         }
-        $setting->update(['last_requested_at' => now(), 'last_status' => 'queued', 'last_error' => null]);
-        RecomputeOrganisationEngagementJob::dispatch((int) $organisation->getKey());
-
         return back()->with('success', 'Engagement recalculation queued.');
     }
 

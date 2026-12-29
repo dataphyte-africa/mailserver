@@ -7,9 +7,12 @@ use App\Models\Subscriber;
 use App\Models\SubscriberGroup;
 use App\Models\SubscriberGroupEngagement;
 use App\Models\SubscriberSubGroup;
+use Illuminate\Database\Eloquent\Builder;
 
 class GroupEngagementService
 {
+    private const PAGE_SIZE = 20;
+
     public const SEGMENTS = [
         'new' => 'New / Unrated',
         'high' => 'High',
@@ -52,6 +55,11 @@ class GroupEngagementService
     public function sync(Subscriber $subscriber, SubscriberGroup $group): void
     {
         $this->ensureSegments($group);
+        $this->syncMembership($subscriber, $group);
+    }
+
+    private function syncMembership(Subscriber $subscriber, SubscriberGroup $group): void
+    {
         $baseMemberships = $subscriber->allSubGroups()
             ->where('subscriber_group_id', $group->getKey())
             ->where('purpose', 'preference')
@@ -109,14 +117,37 @@ class GroupEngagementService
     public function recalculateGroup(SubscriberGroup $group): void
     {
         $this->ensureSegments($group);
-        Subscriber::query()->whereHas('allSubGroups', fn ($query) => $query
-            ->where('subscriber_group_id', $group->getKey())
-            ->where('purpose', 'preference'))
+        $this->groupMembers($group)
             ->chunkById(250, function ($subscribers) use ($group) {
                 foreach ($subscribers as $subscriber) {
                     $this->sync($subscriber, $group);
                 }
             });
+    }
+
+    /** Return the last processed ID, or null when this group is finished. */
+    public function recalculatePage(SubscriberGroup $group, int $after, int $maximum): ?int
+    {
+        $deadline = hrtime(true) + 15_000_000_000;
+        $this->ensureSegments($group);
+        $members = $this->groupMembers($group)->whereBetween('id', [$after + 1, $maximum])
+            ->orderBy('id')->limit(self::PAGE_SIZE)->get();
+
+        foreach ($members as $subscriber) {
+            $this->syncMembership($subscriber, $group);
+            if (hrtime(true) >= $deadline) {
+                return $subscriber->id;
+            }
+        }
+
+        return $members->count() === self::PAGE_SIZE ? $members->last()->id : null;
+    }
+
+    private function groupMembers(SubscriberGroup $group): Builder
+    {
+        return Subscriber::query()->whereHas('allSubGroups', fn ($query) => $query
+            ->where('subscriber_group_id', $group->getKey())
+            ->where('purpose', 'preference'));
     }
 
     private function setSegment(Subscriber $subscriber, SubscriberGroup $group, ?string $rating): void

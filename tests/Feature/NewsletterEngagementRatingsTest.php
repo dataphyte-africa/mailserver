@@ -2,7 +2,6 @@
 
 namespace Tests\Feature;
 
-use App\Jobs\Newsletter\RecomputeOrganisationEngagementJob;
 use App\Models\Organisation;
 use App\Models\OrganisationEngagementSetting;
 use App\Models\SubscriberGroupEngagement;
@@ -10,8 +9,6 @@ use App\Models\Product;
 use App\Models\SubscriberGroup;
 use App\Models\SubscriberSubGroup;
 use App\Models\Subscriber;
-use Illuminate\Support\Facades\Bus;
-use App\Services\Newsletter\GroupEngagementService;
 use Statamic\Facades\User as StatamicUser;
 use Tests\TestCase;
 
@@ -22,7 +19,6 @@ class NewsletterEngagementRatingsTest extends TestCase
         $user = StatamicUser::findByEmail('admin@mailserver.test');
         $this->actingAs($user, config('statamic.users.guards.cp', 'web'));
         $this->withoutMiddleware(\Statamic\Http\Middleware\CP\CountUsers::class);
-        Bus::fake();
 
         $organisation = Organisation::query()->create([
             'name' => 'Ratings Test', 'slug' => 'ratings-test', 'status' => 'active',
@@ -60,10 +56,6 @@ class NewsletterEngagementRatingsTest extends TestCase
             ->where('organisation_id', $organisation->id)->firstOrFail()->interval_days);
 
         $this->post(cp_route('newsletter.engagement.recalculate', $organisation))->assertRedirect();
-        Bus::assertDispatched(RecomputeOrganisationEngagementJob::class,
-            fn ($job) => $job->organisationId === $organisation->id);
-
-        (new RecomputeOrganisationEngagementJob($organisation->id))->handle(app(GroupEngagementService::class));
         $this->assertSame('new', SubscriberGroupEngagement::query()
             ->where('subscriber_group_id', $group->id)->firstOrFail()->rating);
         $this->assertSame('complete', OrganisationEngagementSetting::query()

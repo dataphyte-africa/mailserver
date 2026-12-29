@@ -18,7 +18,7 @@
 
 ## Engagement recalculation
 
-`GroupEngagementService` scores recent sends and maintains seven rating subgroups: New / Unrated, High, Moderate, Low, Inactive, Unsubscribed, and Suppressed. The CP manual action dispatches `RecomputeOrganisationEngagementJob` for **one selected organisation**. The daily dispatcher queues organisations due for recalculation; the job processes each group in subscriber chunks of 250. The configured queue driver determines whether dispatch is asynchronous (`database`/`redis` with a worker) or request-bound (`sync`). The job currently uses the default queue, not the named newsletter send queues.
+`GroupEngagementService` scores recent sends and maintains seven rating subgroups: New / Unrated, High, Moderate, Low, Inactive, Unsubscribed, and Suppressed. The CP manual action dispatches `RecomputeOrganisationEngagementJob` for **one selected organisation**. The daily dispatcher queues organisations due for recalculation. Both entry points use checkpointed jobs that process up to 20 subscribers of one group at a time. The configured queue driver determines whether dispatch is asynchronous (`database`/`redis` with a worker) or request-bound (`sync`). The job currently uses the default queue, not the named newsletter send queues.
 
 ## Source and tests
 
