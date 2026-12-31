@@ -32,7 +32,7 @@ class StandardIssueEmailLayoutTest extends TestCase
         $this->assertSame('padding:0;', $banner->parentNode->getAttribute('style'));
         $this->assertSame(0, $xpath->query('//img[@src="https://example.test/foundation-logo.png"]')->length);
         $this->assertSame(0, $xpath->query('//p[normalize-space()="The NEDO Brief"]')->length);
-        $this->assertSame('Issue headline', trim($xpath->query('//h1')->item(0)->textContent));
+        $this->assertSame(0, $xpath->query('//h1')->length);
     }
 
     public function test_collection_header_remains_when_product_has_no_banner(): void
@@ -48,5 +48,6 @@ class StandardIssueEmailLayoutTest extends TestCase
 
         $this->assertStringContainsString('foundation-logo.png', $html);
         $this->assertStringNotContainsString('nedo-banner.png', $html);
+        $this->assertStringContainsString('<h1>Issue headline</h1>', $html);
     }
 }

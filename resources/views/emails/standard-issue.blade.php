@@ -14,7 +14,9 @@
 </td></tr>
 @endif
 <tr><td class="content-padding" style="padding:24px 32px;font-family:Arial,sans-serif;line-height:1.6">
+    @unless($heroImageUrl)
     <h1>{{ $entryTitle }}</h1>
+    @endunless
     {!! $content !!}
 </td></tr>
 @endsection
