@@ -25,9 +25,14 @@ class EnforceCpCollectionOwnership
         }
 
         if (config('platform.organisation_team_enabled') && ! $request->isMethodSafe()
-            && $request->routeIs('statamic.cp.newsletter.campaigns.*', 'statamic.cp.collections.entries.*')
             && $this->scope->managerOrganisationId($request->user()) !== null) {
-            abort(403);
+            if ($request->routeIs('statamic.cp.collections.entries.*')) {
+                abort(403);
+            }
+            if ($request->routeIs('statamic.cp.newsletter.campaigns.*')) {
+                abort_unless($request->routeIs('statamic.cp.newsletter.campaigns.store')
+                    && $request->input('action') === 'draft', 403);
+            }
         }
 
         // Product invitations authorize only the separate assigned-products workspace.

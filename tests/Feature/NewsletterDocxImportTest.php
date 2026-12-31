@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\EntryModel;
+use App\Models\Campaign;
 use App\Models\Organisation;
 use App\Models\OrganisationUserScope;
 use App\Models\Product;
@@ -114,6 +115,20 @@ class NewsletterDocxImportTest extends TestCase
             $entry = EntryModel::where('blueprint', $own->blueprint_handle)->sole();
             $this->get(route('team.entry', [$own, $entry->id]))->assertOk()->assertSee('Imported issue preview');
             $this->post(route('team.entry.publish', [$own, $entry->id]), ['confirm' => '1'])->assertForbidden();
+            $campaignData = [
+                'product_id' => $own->id, 'name' => 'Imported draft campaign',
+                'collection' => $own->primary_collection_handle, 'entry_id' => $entry->id,
+                'subject' => 'Test headline', 'send_to_all' => 1, 'action' => 'draft',
+            ];
+            $this->post(cp_route('newsletter.campaigns.store'), $campaignData)
+                ->assertSessionHasNoErrors()->assertRedirect();
+            $campaign = Campaign::where('name', 'Imported draft campaign')->sole();
+            $this->assertSame('draft', $campaign->status);
+            $this->assertSame($own->id, $campaign->product_id);
+            $this->post(cp_route('newsletter.campaigns.store'), [
+                ...$campaignData, 'product_id' => $foreign->id, 'collection' => $foreign->primary_collection_handle,
+            ])->assertSessionHasErrors('product_id');
+            $this->assertSame(1, Campaign::where('name', 'Imported draft campaign')->count());
             Mail::assertNothingSent();
         } finally {
             $operator->delete();
