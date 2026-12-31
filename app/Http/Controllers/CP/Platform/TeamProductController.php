@@ -9,6 +9,7 @@ use App\Services\Platform\TeamProductAccess;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Statamic\Eloquent\Entries\Entry;
 use Statamic\Facades\Collection;
@@ -48,10 +49,20 @@ class TeamProductController
         $publish = $access->allows($grant, 'entries.publish');
         $deliveryGroups = $publish ? $access->audiences($product)->orderBy('name')->pluck('name', 'id') : collect();
         $body = $publish ? $this->paragraphText($record) : null;
+        $richPreview = null;
+        if ($record->data['imported_from_docx'] ?? false) {
+            $content = $record->data['content'] ?? null;
+            if (is_string($content)) {
+                $handle = app(\App\Services\Newsletter\NewsletterProductSetup::class)->imageContainer($product->organisation);
+                $richPreview = preg_replace_callback('~statamic://asset::([a-z0-9_]+)::([a-zA-Z0-9_./-]+)~',
+                    fn ($match) => $handle === $match[1] && ! str_contains($match[2], '..')
+                        ? e(url(Storage::disk($handle)->url($match[2]))) : '', $content);
+            }
+        }
         $editBody = $publish && $body !== null;
         $editTitle = ! $record->published && $access->allows($grant, 'entries.edit_title');
 
-        return response()->view('platform.cp.team.entry', compact('product', 'entry', 'record', 'editTitle', 'publish', 'deliveryGroups', 'body', 'editBody'))->header('Cache-Control', 'no-store');
+        return response()->view('platform.cp.team.entry', compact('product', 'entry', 'record', 'editTitle', 'publish', 'deliveryGroups', 'body', 'editBody', 'richPreview'))->header('Cache-Control', 'no-store');
     }
 
     public function createIssue(Request $request, Product $product, TeamProductAccess $access): RedirectResponse

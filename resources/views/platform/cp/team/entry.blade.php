@@ -2,6 +2,11 @@
 <a href="{{ route('team.product', $product) }}">{{ $product->name }}</a>
 <h1>{{ $record->data['title'] ?? $record->slug }}</h1>
 @if($body !== null && $body !== '')<div style="white-space: pre-wrap">{{ $body }}</div>@endif
+@if($richPreview !== null)
+<h2>Imported issue preview</h2>
+<p>Read-only preview. To revise rich content, update the DOCX and import a new draft.</p>
+<iframe title="Imported issue preview" sandbox srcdoc="{{ $richPreview }}" style="width:100%;min-height:700px;border:1px solid #ccc"></iframe>
+@endif
 <p>{{ $record->published ? 'Published' : 'Draft' }} · {{ $record->slug }}</p>
 @if($editTitle)
 <form method="POST" action="{{ route('team.entry.title', [$product, $entry]) }}">@csrf @method('PATCH')

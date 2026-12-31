@@ -32,6 +32,9 @@ Route::middleware([\App\Http\Middleware\OrganisationTeamEnabled::class, 'auth'])
         Route::get('/entries/{entry}', [TeamProductController::class, 'entry'])->whereUuid('entry')->name('team.entry');
         Route::patch('/entries/{entry}/title', [TeamProductController::class, 'updateIssue'])->whereUuid('entry')->name('team.entry.title');
         Route::post('/entries', [TeamProductController::class, 'createIssue'])->name('team.entry.create');
+        Route::get('/import-docx', [\App\Http\Controllers\CP\Platform\NewsletterDocxImportController::class, 'form'])->name('team.entry.import.form');
+        Route::post('/import-docx', [\App\Http\Controllers\CP\Platform\NewsletterDocxImportController::class, 'store'])
+            ->middleware('throttle:5,1')->name('team.entry.import.store');
         Route::post('/entries/{entry}/publish', [TeamProductController::class, 'updateIssue'])->whereUuid('entry')->name('team.entry.publish');
         Route::post('/campaigns', [\App\Http\Controllers\CP\Platform\EditorCampaignController::class, 'draft'])->name('team.campaign.draft');
         Route::post('/campaigns/{record}/delivery', [\App\Http\Controllers\CP\Platform\EditorCampaignController::class, 'deliver'])

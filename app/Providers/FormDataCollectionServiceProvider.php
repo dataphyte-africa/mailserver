@@ -7,6 +7,7 @@ use App\Http\Controllers\CP\Forms\LegacySubscriptionSettingsController;
 use App\Http\Controllers\CP\Forms\ProductFormController;
 use App\Http\Controllers\CP\Forms\ProductFormSubmissionController;
 use App\Http\Controllers\CP\Platform\NewsletterSetupController;
+use App\Http\Controllers\CP\Platform\NewsletterDocxImportController;
 use App\Http\Controllers\CP\Platform\OperatorScopeController;
 use App\Http\Controllers\CP\Platform\OrganisationTeamController;
 use App\Http\Controllers\CP\Platform\OrganisationDomainController;
@@ -51,6 +52,10 @@ class FormDataCollectionServiceProvider extends ServiceProvider
                     ->section('Forms')
                     ->url(cp_route('product-forms.index'))
                     ->icon('forms');
+                $nav->content('Import Newsletter Issue')
+                    ->section('Newsletter')
+                    ->url(cp_route('newsletter-docx.index'))
+                    ->icon('document-text');
             }
 
             if (app(CpOperatorScope::class)->organisationIds(User::current()) !== []) {
@@ -149,6 +154,12 @@ class FormDataCollectionServiceProvider extends ServiceProvider
                 \Route::get('/', [NewsletterSetupController::class, 'show'])->name('show');
                 \Route::post('/', [NewsletterSetupController::class, 'store'])->name('store');
                 \Route::put('/primary-form', [NewsletterSetupController::class, 'selectForm'])->name('primary-form');
+            });
+
+            \Route::prefix('newsletter-docx')->name('newsletter-docx.')->group(function (): void {
+                \Route::get('/', [NewsletterDocxImportController::class, 'index'])->name('index');
+                \Route::get('/{product}', [NewsletterDocxImportController::class, 'form'])->name('form');
+                \Route::post('/{product}', [NewsletterDocxImportController::class, 'store'])->middleware('throttle:5,1')->name('store');
             });
 
             \Route::prefix('organisation-profiles')->name('organisation-profiles.')->middleware(EnforceCpOwnership::class)->group(function (): void {

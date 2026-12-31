@@ -6,6 +6,7 @@ use App\Models\Organisation;
 use App\Models\Product;
 use App\Models\ProductForm;
 use App\Services\Forms\ProductFormSubscriptionService;
+use App\Services\Platform\NewsletterAssetContainers;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -52,6 +53,7 @@ class NewsletterProductSetup
                 'default_template_family' => 'standard_issue',
             ]);
             $blueprint = Yaml::parseFile(resource_path('newsletter/standard-issue.yaml'));
+            $this->configureInlineImages($blueprint, $organisation);
             Blueprint::make($handle)->setNamespace($namespace)->setContents(['title' => $name] + $blueprint)->save();
             $group = $product->subscriberGroups()->create([
                 'organisation_id' => $organisation->id, 'collection_handle' => $collection,
@@ -62,6 +64,53 @@ class NewsletterProductSetup
 
             return $product;
         });
+    }
+
+    public function imageContainer(Organisation $organisation): ?string
+    {
+        foreach (NewsletterAssetContainers::DEFINITIONS as $handle => $definition) {
+            if ($definition['organisation'] === $organisation->slug) {
+                return $handle;
+            }
+        }
+
+        return null;
+    }
+
+    public function enableInlineImages(Product $product): void
+    {
+        $container = $this->imageContainer($product->organisation);
+        if (! $container || $product->default_template_family !== 'standard_issue') {
+            throw ValidationException::withMessages(['document' => 'This product needs an isolated image container and a standard-issue blueprint.']);
+        }
+        $blueprint = Blueprint::find("collections.{$product->primary_collection_handle}.{$product->blueprint_handle}");
+        if (! $blueprint || $blueprint->field('content')?->get('type') !== 'bard'
+            || ! $blueprint->field('content')?->get('save_html')) {
+            throw ValidationException::withMessages(['document' => 'The product body is not an HTML Bard field.']);
+        }
+        $contents = $blueprint->contents();
+        $this->configureInlineImages($contents, $product->organisation);
+        $blueprint->setContents($contents)->save();
+    }
+
+    private function configureInlineImages(array &$blueprint, Organisation $organisation): void
+    {
+        $container = $this->imageContainer($organisation);
+        if (! $container) {
+            return;
+        }
+        foreach ($blueprint['tabs'] as &$tab) {
+            foreach ($tab['sections'] as &$section) {
+                foreach ($section['fields'] as &$field) {
+                    if (($field['handle'] ?? null) !== 'content' || ($field['field']['type'] ?? null) !== 'bard') {
+                        continue;
+                    }
+                    $field['field']['container'] = $container;
+                    $field['field']['buttons'] = array_values(array_unique([...($field['field']['buttons'] ?? []), 'image']));
+                    return;
+                }
+            }
+        }
     }
 
     private function preserveLegacyFormChoices(Organisation $organisation): void

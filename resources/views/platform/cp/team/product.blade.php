@@ -5,6 +5,7 @@
 @if($entries)
 <h2>Entries</h2>
 @if($deliver)
+@if($product->default_template_family === 'standard_issue')<p><a href="{{ route('team.entry.import.form', $product) }}">Import a Google Docs DOCX as a draft</a></p>@endif
 <form method="POST" action="{{ route('team.entry.create', $product) }}">@csrf
 <label>Issue title <input name="title" required maxlength="255"></label>
 <label>Body <textarea name="body" required maxlength="50000"></textarea></label><button>Create draft issue</button></form>
