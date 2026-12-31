@@ -23,9 +23,14 @@ class NewsletterDocxImportController
 {
     public function index(Request $request, CpOperatorScope $scope)
     {
-        abort_unless($scope->isSuper($request->user()), 403);
+        $managerOrganisationId = $scope->managerOrganisationId($request->user());
+        abort_unless($scope->isSuper($request->user()) || $managerOrganisationId !== null, 403);
         $products = Product::with('organisation')->where('status', 'active')->where('default_template_family', 'standard_issue')
-            ->whereHas('organisation', fn ($query) => $query->where('status', 'active'))->orderBy('name')->get();
+            ->whereHas('organisation', fn ($query) => $query->where('status', 'active'));
+        if (! $scope->isSuper($request->user())) {
+            $products->where('organisation_id', $managerOrganisationId);
+        }
+        $products = $products->orderBy('name')->get();
 
         return response()->view('platform.cp.newsletter-setup.import-index', compact('products'))->header('Cache-Control', 'no-store');
     }
@@ -95,7 +100,7 @@ class NewsletterDocxImportController
             throw $error;
         }
 
-        return $request->routeIs('team.*')
+        return $request->routeIs('team.*') || (config('platform.organisation_team_enabled') && ! $scope->isSuper($request->user()))
             ? redirect()->route('team.entry', [$product, $id])->with('success', 'DOCX imported as an unpublished draft. Review all images and links before publishing.')
             : redirect(cp_route('collections.entries.edit', [$product->primary_collection_handle, $id]))
                 ->with('success', 'DOCX imported as an unpublished draft. Review all images and links before publishing.');
@@ -107,9 +112,10 @@ class NewsletterDocxImportController
         abort_unless($product->status === 'active' && $product->organisation?->status === 'active'
             && $product->default_template_family === 'standard_issue', 403);
         if ($request->routeIs('team.*')) {
-            abort_unless($access->allows($access->assignment($request->user(), $product, $lock), 'entries.publish'), 403);
+            abort_unless($access->allows($access->assignment($request->user(), $product, $lock), 'entries.import'), 403);
             return;
         }
-        abort_unless($scope->isSuper($request->user()), 403);
+        abort_unless($scope->isSuper($request->user())
+            || $scope->managerOrganisationId($request->user()) === (int) $product->organisation_id, 403);
     }
 }

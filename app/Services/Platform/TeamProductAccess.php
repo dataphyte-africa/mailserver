@@ -14,9 +14,10 @@ class TeamProductAccess
 {
     private const CAPABILITIES = [
         'entries.publish' => [OrganisationTeam::EDITOR],
+        'entries.import' => [OrganisationTeam::EDITOR, 'organisation_admin'],
         'campaigns.deliver' => [OrganisationTeam::EDITOR],
         'entries.edit_title' => [OrganisationTeam::EDITOR, 'editor', 'manager'],
-        'entries.view' => [OrganisationTeam::EDITOR, 'editor', 'manager', 'reviewer', 'approver'],
+        'entries.view' => [OrganisationTeam::EDITOR, 'organisation_admin', 'editor', 'manager', 'reviewer', 'approver'],
         'assets.upload_override' => [OrganisationTeam::EDITOR, 'editor', 'manager'],
         'campaigns.edit_subject' => [OrganisationTeam::EDITOR, 'editor', 'manager'],
         'audiences.manage_memberships' => ['organisation_admin', 'manager'],

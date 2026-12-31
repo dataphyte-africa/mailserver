@@ -29,6 +29,7 @@ class TeamProductController
         $forms = $access->allows($grant, 'forms.manage_headline')
             ? $access->forms($product)->orderBy('id')->simplePaginate(25, ['id', 'name', 'headline'], 'forms') : null;
         $deliver = $access->allows($grant, 'campaigns.deliver');
+        $importIssue = $access->allows($grant, 'entries.import') && $product->default_template_family === 'standard_issue';
         $deliveryGroups = $deliver ? $access->audiences($product)->orderBy('name')->pluck('name', 'id') : collect();
         if ($deliver) {
             $campaigns->getCollection()->load('audiences');
@@ -36,7 +37,7 @@ class TeamProductController
         $uploadBanner = $access->allows($grant, 'assets.upload_override');
         $editSubject = $access->allows($grant, 'campaigns.edit_subject');
 
-        return response()->view('platform.cp.team.product', compact('product', 'entries', 'campaigns', 'audiences', 'forms', 'editSubject', 'uploadBanner', 'deliver', 'deliveryGroups'))
+        return response()->view('platform.cp.team.product', compact('product', 'entries', 'campaigns', 'audiences', 'forms', 'editSubject', 'uploadBanner', 'deliver', 'deliveryGroups', 'importIssue'))
             ->header('Cache-Control', 'no-store');
     }
 

@@ -4,12 +4,16 @@ namespace Tests\Feature;
 
 use App\Models\EntryModel;
 use App\Models\Organisation;
+use App\Models\OrganisationUserScope;
+use App\Contracts\Authorization\StatamicUserIdentityBridgeInterface;
 use App\Services\Newsletter\NewsletterProductSetup;
+use App\Services\Platform\CpOperatorScope;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Foundation\Testing\TestCase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Statamic\Facades\AssetContainer;
 use Statamic\Facades\User;
 use Statamic\Http\Middleware\CP\CountUsers;
@@ -55,6 +59,52 @@ class NewsletterDocxImportTest extends TestCase
                 ->field('content')->get('buttons'));
             Mail::assertNothingSent();
         } finally {
+            unlink($path);
+        }
+    }
+
+    public function test_manager_sees_only_their_organisations_imports_and_cannot_publish(): void
+    {
+        config(['platform.organisation_team_enabled' => true]);
+        Mail::fake();
+        foreach (['newsletter_assets_foundation', 'newsletter_assets_insight', 'assets'] as $handle) {
+            Storage::fake($handle);
+            AssetContainer::make($handle)->title($handle)->disk($handle)->save();
+        }
+        $this->withoutMiddleware(CountUsers::class);
+        $this->withoutMiddleware(\Statamic\Http\Middleware\CP\Authorize::class);
+        $this->withoutMiddleware(\Statamic\Http\Middleware\CP\AuthenticateSession::class);
+        $this->withoutMiddleware(\App\Http\Middleware\EnforceCpCollectionOwnership::class);
+        $foundation = Organisation::create(['name' => 'Foundation', 'slug' => 'foundation-newsletters', 'status' => 'active',
+            'primary_collection_handle' => 'foundation_newsletters']);
+        $insight = Organisation::create(['name' => 'Insight', 'slug' => 'insight-newsletters', 'status' => 'active',
+            'primary_collection_handle' => 'insight_newsletters']);
+        $own = app(NewsletterProductSetup::class)->create($foundation, 'Brief', 'Test issue');
+        $foreign = app(NewsletterProductSetup::class)->create($insight, 'Other', 'Foreign issue');
+        $operator = User::make()->id((string) Str::uuid())->email(Str::uuid().'@example.test')->assignRole('scoped_operator');
+        $operator->save();
+        $path = $this->makeDocx();
+
+        try {
+            $identity = app(StatamicUserIdentityBridgeInterface::class)->provision($operator);
+            OrganisationUserScope::create(['user_id' => $identity->id, 'organisation_id' => $foundation->id,
+                'scope_role' => 'organisation_admin', 'status' => 'active']);
+            $this->actingAs($operator, config('statamic.users.guards.cp', 'web'))
+                ->withSession([CpOperatorScope::ACTIVE_ORGANISATION_SESSION_KEY => $foundation->id]);
+            $this->get(cp_route('newsletter-docx.index'))->assertOk()->assertSee($own->name)->assertDontSee($foreign->name);
+            $this->get(cp_route('newsletter-docx.form', $foreign))->assertForbidden();
+            $this->post(cp_route('newsletter-docx.store', $foreign), ['document' => new UploadedFile($path, 'issue.docx',
+                'application/vnd.openxmlformats-officedocument.wordprocessingml.document', null, true)])->assertForbidden();
+            $this->get(cp_route('newsletter-docx.form', $own))->assertOk();
+            $this->post(cp_route('newsletter-docx.store', $own), ['document' => new UploadedFile($path, 'issue.docx',
+                'application/vnd.openxmlformats-officedocument.wordprocessingml.document', null, true)])
+                ->assertSessionHasNoErrors()->assertRedirect();
+            $entry = EntryModel::where('blueprint', $own->blueprint_handle)->sole();
+            $this->get(route('team.entry', [$own, $entry->id]))->assertOk()->assertSee('Imported issue preview');
+            $this->post(route('team.entry.publish', [$own, $entry->id]), ['confirm' => '1'])->assertForbidden();
+            Mail::assertNothingSent();
+        } finally {
+            $operator->delete();
             unlink($path);
         }
     }

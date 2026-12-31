@@ -47,15 +47,18 @@ class FormDataCollectionServiceProvider extends ServiceProvider
                 $nav->content('Organisation Team')->section('Settings')->url(cp_route('org-team.index', $orgId))->icon('users');
             }
 
+            if (User::current()?->isSuper() || $orgId) {
+                $nav->content('Import Newsletter Issue')
+                    ->section('Newsletter')
+                    ->url(cp_route('newsletter-docx.index'))
+                    ->icon('document-text');
+            }
+
             if (User::current()?->isSuper()) {
                 $nav->content('Application Forms')
                     ->section('Forms')
                     ->url(cp_route('product-forms.index'))
                     ->icon('forms');
-                $nav->content('Import Newsletter Issue')
-                    ->section('Newsletter')
-                    ->url(cp_route('newsletter-docx.index'))
-                    ->icon('document-text');
             }
 
             if (app(CpOperatorScope::class)->organisationIds(User::current()) !== []) {
