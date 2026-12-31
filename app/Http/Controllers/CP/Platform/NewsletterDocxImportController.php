@@ -15,17 +15,39 @@ use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Statamic\Facades\AssetContainer;
+use Statamic\Facades\Blueprint;
 use Statamic\Facades\Collection;
 use Statamic\Facades\Entry;
 use Throwable;
 
 class NewsletterDocxImportController
 {
+    public function createAvailability(Request $request, NewsletterEntryProduct $owners, CpOperatorScope $scope, TeamProductAccess $access)
+    {
+        $data = $request->validate(['collection' => ['required', 'string'], 'blueprint' => ['required', 'string']]);
+        $product = $owners->find($data['collection'], $data['blueprint']);
+        abort_unless($product, 404);
+        $this->authorizeImport($request, $product, $scope, $access);
+
+        return response()->json(['product' => $product->name, 'url' => cp_route('newsletter-docx.create-store')]);
+    }
+
+    public function storeFromCreate(Request $request, NewsletterEntryProduct $owners, CpOperatorScope $scope,
+        TeamProductAccess $access, NewsletterProductSetup $setup, DocxIssueExtractor $extractor)
+    {
+        $data = $request->validate(['collection' => ['required', 'string'], 'blueprint' => ['required', 'string']]);
+        $product = $owners->find($data['collection'], $data['blueprint']);
+        abort_unless($product, 404);
+        $redirect = $this->store($request, $product, $scope, $access, $setup, $extractor, $owners);
+
+        return response()->json(['redirect' => $redirect->getTargetUrl()]);
+    }
+
     public function index(Request $request, CpOperatorScope $scope)
     {
         $managerOrganisationId = $scope->managerOrganisationId($request->user());
         abort_unless($scope->isSuper($request->user()) || $managerOrganisationId !== null, 403);
-        $products = Product::with('organisation')->where('status', 'active')->where('default_template_family', 'standard_issue')
+        $products = Product::with('organisation')->where('status', 'active')->where('product_type', 'newsletter')
             ->whereHas('organisation', fn ($query) => $query->where('status', 'active'));
         if (! $scope->isSuper($request->user())) {
             $products->where('organisation_id', $managerOrganisationId);
@@ -67,6 +89,15 @@ class NewsletterDocxImportController
                 }
                 $site = $collection->sites()->first();
                 abort_unless($site, 409);
+                $blueprint = Blueprint::find("collections.{$product->primary_collection_handle}.{$product->blueprint_handle}");
+                $body = $blueprint?->field('content');
+                if ($body?->get('type') !== 'bard' || ! $body->get('save_html')) {
+                    throw ValidationException::withMessages(['document' => 'This newsletter template needs an HTML Bard body before it can import a DOCX.']);
+                }
+                if ($product->default_template_family !== 'standard_issue'
+                    && ($body->get('container') !== $containerHandle || ! in_array('image', $body->get('buttons') ?? [], true))) {
+                    throw ValidationException::withMessages(['document' => 'This newsletter template needs its organisation image container enabled in the body field.']);
+                }
                 $disk = $containerHandle;
                 $html = $issue['html'];
                 $folder = 'issue-imports/product-'.$product->id.'/'.Str::uuid();
@@ -77,14 +108,26 @@ class NewsletterDocxImportController
                     abort_unless($container->makeAsset($path)->save(), 500, 'Could not register an embedded image.');
                     $html = str_replace('__DOCX_IMAGE_'.$index.'__', 'statamic://asset::'.$containerHandle.'::'.$path, $html);
                 }
-                $setup->enableInlineImages($product);
+                if ($product->default_template_family === 'standard_issue') {
+                    $setup->enableInlineImages($product);
+                }
+                $entryData = [
+                    'title' => $issue['title'], 'subject' => $issue['title'], 'content' => $html,
+                    'author' => $request->user()->id(), 'imported_from_docx' => true,
+                ];
+                if ($template = $blueprint->field('template')?->get('default')) {
+                    $entryData['template'] = $template;
+                }
+                if ($emailTemplate = $blueprint->field('email_template')) {
+                    $entryData['email_template'] = $emailTemplate->get('default')
+                        ?: array_key_first($emailTemplate->get('options') ?? []);
+                }
+                if ($blueprint->field('date')?->get('type') === 'date') {
+                    $entryData['date'] = now()->toDateString();
+                }
                 $entry = Entry::make()->collection($collection)->blueprint($product->blueprint_handle)
                     ->locale($site)->slug(Str::slug($issue['title']).'-'.Str::lower(Str::random(12)))
-                    ->published(false)->data([
-                        'title' => $issue['title'], 'subject' => $issue['title'], 'content' => $html,
-                        'template' => 'emails.standard-issue', 'author' => $request->user()->id(),
-                        'imported_from_docx' => true,
-                    ]);
+                    ->published(false)->data($entryData);
                 abort_if($entry->revisionsEnabled(), 409);
                 if ($collection->dated()) {
                     $entry->date(now());
@@ -110,7 +153,7 @@ class NewsletterDocxImportController
         TeamProductAccess $access, bool $lock = false): void
     {
         abort_unless($product->status === 'active' && $product->organisation?->status === 'active'
-            && $product->default_template_family === 'standard_issue', 403);
+            && $product->product_type === 'newsletter', 403);
         if ($request->routeIs('team.*')) {
             abort_unless($access->allows($access->assignment($request->user(), $product, $lock), 'entries.import'), 403);
             return;

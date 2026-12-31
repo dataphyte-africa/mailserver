@@ -22,7 +22,7 @@
             <a class="newsletter-docx-action" href="{{ cp_route('newsletter-docx.form', $product) }}">Choose DOCX <span aria-hidden="true">&rarr;</span></a>
         </div>
     @empty
-        <p>No standard newsletter products are available.</p>
+        <p>No newsletter products are available.</p>
     @endforelse
 </div>
 @endsection

@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\EntryModel;
 use App\Models\Organisation;
 use App\Models\OrganisationUserScope;
+use App\Models\Product;
 use App\Contracts\Authorization\StatamicUserIdentityBridgeInterface;
 use App\Services\Newsletter\NewsletterProductSetup;
 use App\Services\Platform\CpOperatorScope;
@@ -15,9 +16,12 @@ use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Statamic\Facades\AssetContainer;
+use Statamic\Facades\Blueprint;
+use Statamic\Facades\Collection;
 use Statamic\Facades\User;
 use Statamic\Http\Middleware\CP\CountUsers;
 use Tests\CreatesApplication;
+use Symfony\Component\Yaml\Yaml;
 use ZipArchive;
 
 class NewsletterDocxImportTest extends TestCase
@@ -93,8 +97,16 @@ class NewsletterDocxImportTest extends TestCase
                 ->withSession([CpOperatorScope::ACTIVE_ORGANISATION_SESSION_KEY => $foundation->id]);
             $this->get(cp_route('newsletter-docx.index'))->assertOk()->assertSee($own->name)->assertDontSee($foreign->name);
             $this->get(cp_route('newsletter-docx.form', $foreign))->assertForbidden();
+            $this->getJson(cp_route('newsletter-docx.create-availability', [
+                'collection' => $foreign->primary_collection_handle, 'blueprint' => $foreign->blueprint_handle,
+            ]))->assertForbidden();
             $this->post(cp_route('newsletter-docx.store', $foreign), ['document' => new UploadedFile($path, 'issue.docx',
                 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', null, true)])->assertForbidden();
+            $this->postJson(cp_route('newsletter-docx.create-store'), [
+                'collection' => $foreign->primary_collection_handle, 'blueprint' => $foreign->blueprint_handle,
+                'document' => new UploadedFile($path, 'issue.docx',
+                    'application/vnd.openxmlformats-officedocument.wordprocessingml.document', null, true),
+            ])->assertForbidden();
             $this->get(cp_route('newsletter-docx.form', $own))->assertOk();
             $this->post(cp_route('newsletter-docx.store', $own), ['document' => new UploadedFile($path, 'issue.docx',
                 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', null, true)])
@@ -105,6 +117,47 @@ class NewsletterDocxImportTest extends TestCase
             Mail::assertNothingSent();
         } finally {
             $operator->delete();
+            unlink($path);
+        }
+    }
+
+    public function test_create_entry_import_saves_a_bespoke_template_draft_and_opens_its_editor(): void
+    {
+        Mail::fake();
+        Storage::fake('newsletter_assets_foundation');
+        AssetContainer::make('newsletter_assets_foundation')->title('Foundation assets')->disk('newsletter_assets_foundation')->save();
+        $this->withoutMiddleware(CountUsers::class);
+        $this->withoutMiddleware(\Statamic\Http\Middleware\CP\Authorize::class);
+        $this->withoutMiddleware(\Statamic\Http\Middleware\CP\AuthenticateSession::class);
+        $this->actingAs(User::findByEmail('admin@mailserver.test'));
+        Collection::make('foundation_newsletters')->title('Foundation newsletters')->dated(true)->sortDirection('desc')->save();
+        Blueprint::make('activities')->setNamespace('collections.foundation_newsletters')
+            ->setContents(Yaml::parseFile(resource_path('blueprints/collections/foundation_newsletters/activities.yaml')))->save();
+        $organisation = Organisation::create(['name' => 'Foundation', 'slug' => 'foundation-newsletters', 'status' => 'active',
+            'primary_collection_handle' => 'foundation_newsletters']);
+        $product = Product::create([
+            'organisation_id' => $organisation->id, 'name' => 'Behind the Bytes', 'slug' => 'test-behind-the-bytes',
+            'status' => 'active', 'product_type' => 'newsletter', 'primary_collection_handle' => 'foundation_newsletters',
+            'blueprint_handle' => 'activities', 'default_template_family' => 'foundation_activities',
+        ]);
+        $path = $this->makeDocx();
+
+        try {
+            $this->getJson(cp_route('newsletter-docx.create-availability', ['collection' => 'foundation_newsletters', 'blueprint' => 'activities']))
+                ->assertOk()->assertJsonPath('product', $product->name);
+            $response = $this->postJson(cp_route('newsletter-docx.create-store'), [
+                'collection' => 'foundation_newsletters', 'blueprint' => 'activities',
+                'document' => new UploadedFile($path, 'issue.docx',
+                    'application/vnd.openxmlformats-officedocument.wordprocessingml.document', null, true),
+            ])->assertOk();
+            $entry = EntryModel::where('collection', 'foundation_newsletters')->where('blueprint', 'activities')->sole();
+            $this->assertFalse((bool) $entry->published);
+            $this->assertSame('Test headline', $entry->data['subject']);
+            $this->assertSame('emails.foundation.activities', $entry->data['template']);
+            $this->assertStringContainsString('statamic://asset::newsletter_assets_foundation::', $entry->data['content']);
+            $this->assertSame(cp_route('collections.entries.edit', ['foundation_newsletters', $entry->id]), $response->json('redirect'));
+            Mail::assertNothingSent();
+        } finally {
             unlink($path);
         }
     }

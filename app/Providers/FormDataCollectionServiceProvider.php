@@ -161,6 +161,8 @@ class FormDataCollectionServiceProvider extends ServiceProvider
 
             \Route::prefix('newsletter-docx')->name('newsletter-docx.')->group(function (): void {
                 \Route::get('/', [NewsletterDocxImportController::class, 'index'])->name('index');
+                \Route::get('/create-availability', [NewsletterDocxImportController::class, 'createAvailability'])->name('create-availability');
+                \Route::post('/from-create', [NewsletterDocxImportController::class, 'storeFromCreate'])->middleware('throttle:5,1')->name('create-store');
                 \Route::get('/{product}', [NewsletterDocxImportController::class, 'form'])->name('form');
                 \Route::post('/{product}', [NewsletterDocxImportController::class, 'store'])->middleware('throttle:5,1')->name('store');
             });
@@ -210,6 +212,81 @@ class FormDataCollectionServiceProvider extends ServiceProvider
 
     protected function registerCpScripts(): void
     {
+        Statamic::inlineScript('window.newsletterDocxAvailabilityEndpoint = '.json_encode(url('/'.trim(config('statamic.cp.route', 'cp'), '/').'/newsletter-docx/create-availability')).';');
+        Statamic::inlineScript(<<<'JS'
+(function () {
+    var lastPage = '';
+
+    function bootImport() {
+        var match = location.pathname.match(/\/collections\/([^/]+)\/entries\/create(?:\/|$)/);
+        var blueprint = new URLSearchParams(location.search).get('blueprint');
+        if (!match || !blueprint) { lastPage = ''; return; }
+        var page = location.pathname + location.search;
+        if (lastPage === page) return;
+        lastPage = page;
+
+        var endpoint = new URL(window.newsletterDocxAvailabilityEndpoint, location.origin);
+        endpoint.searchParams.set('collection', match[1]);
+        endpoint.searchParams.set('blueprint', blueprint);
+        fetch(endpoint, { credentials: 'same-origin', headers: { Accept: 'application/json' } })
+            .then(function (response) { return response.ok ? response.json() : null; })
+            .then(function (data) {
+                if (!data) return;
+                var observer = new MutationObserver(showImport);
+                function showImport() {
+                    if (location.pathname + location.search !== page) { observer.disconnect(); return; }
+                    var card = document.getElementById('content-card');
+                    var heading = card && card.querySelector('h1');
+                    if (!heading || card.querySelector('[data-docx-import]')) return;
+                    var panel = document.createElement('div');
+                    panel.dataset.docxImport = '1';
+                    panel.style.cssText = 'margin: 1rem 0; padding: 1rem; border: 1px solid #c9d9eb; border-radius: 8px; background: #f5f9fd;';
+                    var button = document.createElement('button');
+                    button.type = 'button';
+                    button.className = 'btn';
+                    button.textContent = 'Import Word document (.docx) as draft';
+                    var note = document.createElement('span');
+                    note.style.marginLeft = '0.75rem';
+                    note.textContent = 'Creates an unpublished ' + data.product + ' issue. Review it before publishing.';
+                    var input = document.createElement('input');
+                    input.type = 'file';
+                    input.accept = '.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+                    input.hidden = true;
+                    var status = document.createElement('p');
+                    status.setAttribute('role', 'status');
+                    panel.append(button, note, input, status);
+                    heading.after(panel);
+                    button.addEventListener('click', function () { input.click(); });
+                    input.addEventListener('change', function () {
+                        if (!input.files.length) return;
+                        var form = new FormData();
+                        form.append('collection', match[1]);
+                        form.append('blueprint', blueprint);
+                        form.append('document', input.files[0]);
+                        if (typeof StatamicConfig !== 'undefined') form.append('_token', StatamicConfig.csrfToken);
+                        button.disabled = true;
+                        status.textContent = 'Importing images and saving an unpublished draft...';
+                        fetch(data.url, { method: 'POST', body: form, credentials: 'same-origin', headers: { Accept: 'application/json' } })
+                            .then(async function (response) {
+                                var result = await response.json();
+                                if (!response.ok) throw new Error(Object.values(result.errors || {}).flat()[0] || result.message || 'Import failed.');
+                                if (!result.redirect) throw new Error('The draft was saved, but its editor URL was not returned.');
+                                location.assign(result.redirect);
+                            })
+                            .catch(function (error) { status.textContent = error.message; button.disabled = false; input.value = ''; });
+                    });
+                }
+                showImport();
+                observer.observe(document.body, { childList: true, subtree: true });
+            })
+            .catch(function () { lastPage = ''; });
+    }
+
+    document.addEventListener('statamic:navigated', bootImport);
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bootImport);
+    else bootImport();
+})();
+JS);
         Statamic::inlineScript(<<<'JS'
 document.addEventListener('submit', async function (event) {
     const form = event.target;
